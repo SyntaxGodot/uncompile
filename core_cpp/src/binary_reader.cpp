@@ -1,3 +1,6 @@
+#include <cstddef>
+#include <cstdint>
+
 #include "uncompile/binary_reader.hpp"
 
 #include <algorithm>
