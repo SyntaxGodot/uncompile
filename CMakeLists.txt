@@ -1,28 +1,27 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.24)
 
-project(
-    uncompile
+project(uncompile
     VERSION 0.1.0
-    DESCRIPTION "AI-powered binary reverse engineering and C++20 reconstruction"
+    DESCRIPTION "Open-source AI-assisted binary reverse engineering framework"
     LANGUAGES CXX
 )
 
-# ============================================================
-# Project options
-# ============================================================
+# --------------------------------------------------
+# Project configuration
+# --------------------------------------------------
 
 option(UNCOMPILE_BUILD_PYTHON
-    "Build the Python extension module"
+    "Build Python bindings"
     ON
 )
 
 option(UNCOMPILE_BUILD_TESTS
-    "Build native and integration tests"
+    "Build native tests"
     ON
 )
 
 option(UNCOMPILE_FETCH_DEPENDENCIES
-    "Download missing dependencies automatically"
+    "Fetch missing third-party dependencies"
     ON
 )
 
@@ -31,70 +30,21 @@ option(UNCOMPILE_ENABLE_WARNINGS
     ON
 )
 
-# ============================================================
-# C++ standard
-# ============================================================
-
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-# ============================================================
-# Build directories
-# ============================================================
-
 include(GNUInstallDirs)
+include(CTest)
 
-set(
-    CMAKE_RUNTIME_OUTPUT_DIRECTORY
-    "${CMAKE_BINARY_DIR}/bin"
-)
-
-set(
-    CMAKE_LIBRARY_OUTPUT_DIRECTORY
-    "${CMAKE_BINARY_DIR}/lib"
-)
-
-set(
-    CMAKE_ARCHIVE_OUTPUT_DIRECTORY
-    "${CMAKE_BINARY_DIR}/lib"
-)
-
-foreach(CONFIG DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-    set(
-        CMAKE_RUNTIME_OUTPUT_DIRECTORY_${CONFIG}
-        "${CMAKE_BINARY_DIR}/bin/${CONFIG}"
-    )
-
-    set(
-        CMAKE_LIBRARY_OUTPUT_DIRECTORY_${CONFIG}
-        "${CMAKE_BINARY_DIR}/lib/${CONFIG}"
-    )
-
-    set(
-        CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${CONFIG}
-        "${CMAKE_BINARY_DIR}/lib/${CONFIG}"
-    )
-endforeach()
-
-# ============================================================
+# --------------------------------------------------
 # Compiler warnings
-# ============================================================
+# --------------------------------------------------
 
 if(UNCOMPILE_ENABLE_WARNINGS)
-
     if(MSVC)
-
-        add_compile_options(
-            /W4
-            /permissive-
-            /Zc:__cplusplus
-        )
-
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-
+        add_compile_options(/W4 /permissive-)
+    else()
         add_compile_options(
             -Wall
             -Wextra
@@ -102,115 +52,68 @@ if(UNCOMPILE_ENABLE_WARNINGS)
             -Wconversion
             -Wsign-conversion
             -Wshadow
+            -Wnon-virtual-dtor
         )
-
     endif()
-
 endif()
 
-# ============================================================
-# Python integration
-# ============================================================
+# --------------------------------------------------
+# Python and pybind11
+# --------------------------------------------------
 
 if(UNCOMPILE_BUILD_PYTHON)
-
     find_package(
         Python3 3.11
         COMPONENTS Interpreter Development.Module
         REQUIRED
     )
 
-    message(STATUS "Python executable: ${Python3_EXECUTABLE}")
-    message(STATUS "Python version: ${Python3_VERSION}")
+    find_package(pybind11 CONFIG QUIET)
 
-    # --------------------------------------------------------
-    # pybind11 discovery
-    # --------------------------------------------------------
+    if(NOT pybind11_FOUND AND UNCOMPILE_FETCH_DEPENDENCIES)
+        include(FetchContent)
 
-    find_package(
-        pybind11 CONFIG QUIET
-    )
+        set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
 
-    if(NOT pybind11_FOUND)
+        FetchContent_Declare(
+            pybind11
+            GIT_REPOSITORY https://github.com/pybind/pybind11.git
+            GIT_TAG v2.13.6
+            GIT_SHALLOW TRUE
+        )
 
-        if(UNCOMPILE_FETCH_DEPENDENCIES)
-
-            include(FetchContent)
-
-            message(STATUS "Fetching pybind11...")
-
-            FetchContent_Declare(
-                pybind11
-                GIT_REPOSITORY
-                https://github.com/pybind/pybind11.git
-                GIT_TAG v2.13.6
-                GIT_SHALLOW TRUE
-            )
-
-            FetchContent_MakeAvailable(pybind11)
-
-        else()
-
-            message(FATAL_ERROR
-                "pybind11 was not found. Install pybind11 or enable "
-                "UNCOMPILE_FETCH_DEPENDENCIES."
-            )
-
-        endif()
-
+        FetchContent_MakeAvailable(pybind11)
+    elseif(NOT pybind11_FOUND)
+        message(WARNING
+            "pybind11 was not found. Python bindings will be disabled."
+        )
+        set(UNCOMPILE_BUILD_PYTHON OFF)
     endif()
-
-    message(STATUS "pybind11 integration enabled")
-
-else()
-
-    message(STATUS "Python extension disabled")
-
 endif()
 
-# ============================================================
-# Native core
-# ============================================================
+# --------------------------------------------------
+# Native C++ core
+# --------------------------------------------------
 
 add_subdirectory(core_cpp)
 
-# ============================================================
-# Testing infrastructure
-# ============================================================
+# --------------------------------------------------
+# Testing
+# --------------------------------------------------
 
-include(CTest)
-
-if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
-
+if(UNCOMPILE_BUILD_TESTS)
     enable_testing()
-
-    message(STATUS "Native testing enabled")
-
 endif()
 
-# ============================================================
-# Installation metadata
-# ============================================================
-
-install(
-    DIRECTORY core_cpp/include/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-)
-
-# ============================================================
+# --------------------------------------------------
 # Build summary
-# ============================================================
+# --------------------------------------------------
 
-message(STATUS "")
-message(STATUS "==========================================")
-message(STATUS "          UNCOMPILE BUILD SYSTEM")
-message(STATUS "==========================================")
-message(STATUS "Version:           ${PROJECT_VERSION}")
-message(STATUS "C++ standard:      ${CMAKE_CXX_STANDARD}")
-message(STATUS "Compiler:          ${CMAKE_CXX_COMPILER_ID}")
-message(STATUS "Compiler version:  ${CMAKE_CXX_COMPILER_VERSION}")
-message(STATUS "Build type:        ${CMAKE_BUILD_TYPE}")
-message(STATUS "Python enabled:    ${UNCOMPILE_BUILD_PYTHON}")
-message(STATUS "Tests enabled:     ${UNCOMPILE_BUILD_TESTS}")
-message(STATUS "==========================================")
-message(STATUS "")
+message(STATUS "----------------------------------------")
+message(STATUS "uncompile configuration")
+message(STATUS "Version: ${PROJECT_VERSION}")
+message(STATUS "C++ standard: ${CMAKE_CXX_STANDARD}")
+message(STATUS "Python bindings: ${UNCOMPILE_BUILD_PYTHON}")
+message(STATUS "Native tests: ${UNCOMPILE_BUILD_TESTS}")
+message(STATUS "Dependency fetching: ${UNCOMPILE_FETCH_DEPENDENCIES}")
+message(STATUS "----------------------------------------")
