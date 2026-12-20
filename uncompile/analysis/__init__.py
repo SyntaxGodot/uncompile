@@ -1,70 +1,41 @@
-"""Binary analysis subsystem for uncompile.
+"""Binary analysis package for uncompile."""
 
-Analysis modules are responsible for inspecting binary structure,
-extracting evidence, discovering functions, and building relationships
-between program components.
-"""
-
-from __future__ import annotations
-
-from enum import Enum
-
-
-class AnalysisStage(str, Enum):
-    """Stages in the binary analysis pipeline."""
-
-    INPUT_VALIDATION = "input_validation"
-    HASHING = "hashing"
-    FORMAT_DETECTION = "format_detection"
-    METADATA_EXTRACTION = "metadata_extraction"
-    SECTION_ANALYSIS = "section_analysis"
-    STRING_EXTRACTION = "string_extraction"
-    SYMBOL_EXTRACTION = "symbol_extraction"
-    DISASSEMBLY = "disassembly"
-    FUNCTION_DISCOVERY = "function_discovery"
-    CALL_GRAPH = "call_graph"
-    REPORT_GENERATION = "report_generation"
-
-
-class AnalysisCapability(str, Enum):
-    """Analysis capabilities implemented or planned for the subsystem."""
-
-    BINARY_DETECTION = "binary_detection"
-    PE_PARSING = "pe_parsing"
-    ELF_PARSING = "elf_parsing"
-    STRING_EXTRACTION = "string_extraction"
-    SYMBOL_EXTRACTION = "symbol_extraction"
-    DISASSEMBLY = "disassembly"
-    FUNCTION_RECOVERY = "function_recovery"
-    CALL_GRAPH_RECOVERY = "call_graph_recovery"
-
-
-# Capabilities currently exposed by the native implementation.
-NATIVE_ANALYSIS_CAPABILITIES = (
-    AnalysisCapability.BINARY_DETECTION,
-    AnalysisCapability.PE_PARSING,
-    AnalysisCapability.ELF_PARSING,
-    AnalysisCapability.STRING_EXTRACTION,
-    AnalysisCapability.SYMBOL_EXTRACTION,
+from uncompile.analysis.analyzer import (
+    BinaryAnalyzer,
+    analyze,
 )
-
-# Planned capabilities are deliberately not advertised as implemented.
-PLANNED_ANALYSIS_CAPABILITIES = (
-    AnalysisCapability.DISASSEMBLY,
-    AnalysisCapability.FUNCTION_RECOVERY,
-    AnalysisCapability.CALL_GRAPH_RECOVERY,
+from uncompile.analysis.detector import detect_binary
+from uncompile.analysis.metadata import extract_metadata
+from uncompile.analysis.pipeline import (
+    AnalysisStageResult,
+    BinaryAnalysisReport,
+    analyze_binary,
 )
-
-
-def get_analysis_capabilities() -> tuple[AnalysisCapability, ...]:
-    """Return capabilities currently exposed by the native layer."""
-    return NATIVE_ANALYSIS_CAPABILITIES
-
+from uncompile.analysis.report import (
+    render_json,
+    render_text,
+    save_report,
+)
+from uncompile.analysis.sections import (
+    analyze_sections,
+    calculate_entropy,
+)
+from uncompile.analysis.strings import extract_strings
+from uncompile.analysis.symbols import extract_symbols
 
 __all__ = [
-    "AnalysisStage",
-    "AnalysisCapability",
-    "NATIVE_ANALYSIS_CAPABILITIES",
-    "PLANNED_ANALYSIS_CAPABILITIES",
-    "get_analysis_capabilities",
+    "AnalysisStageResult",
+    "BinaryAnalysisReport",
+    "BinaryAnalyzer",
+    "analyze",
+    "analyze_binary",
+    "analyze_sections",
+    "calculate_entropy",
+    "detect_binary",
+    "extract_metadata",
+    "extract_strings",
+    "extract_symbols",
+    "render_json",
+    "render_text",
+    "save_report",
 ]
