@@ -1,155 +1,129 @@
-# ============================================================
-# UNCOMPILE - Native C++20 Core
-# ============================================================
+cmake_minimum_required(VERSION 3.24)
 
-set(UNCOMPILE_CORE_SOURCES
+project(uncompile_core LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# --------------------------------------------------
+# Native core library
+# --------------------------------------------------
+
+add_library(uncompile_core STATIC
     src/binary_reader.cpp
+    src/binary_detector.cpp
     src/pe_parser.cpp
     src/elf_parser.cpp
     src/string_extractor.cpp
     src/symbol_extractor.cpp
 )
 
-add_library(
-    uncompile_core
-    STATIC
-    ${UNCOMPILE_CORE_SOURCES}
-)
+add_library(uncompile::core ALIAS uncompile_core)
 
-add_library(
-    uncompile::core
-    ALIAS uncompile_core
-)
-
-target_include_directories(
-    uncompile_core
+target_include_directories(uncompile_core
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-target_compile_features(
-    uncompile_core
-    PUBLIC
-        cxx_std_20
+target_compile_features(uncompile_core PUBLIC cxx_std_23)
+
+set_target_properties(uncompile_core PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
 )
 
-set_target_properties(
-    uncompile_core
-    PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-        POSITION_INDEPENDENT_CODE ON
-)
+# --------------------------------------------------
+# Compiler-specific settings
+# --------------------------------------------------
 
-# ============================================================
-# Platform definitions
-# ============================================================
-
-if(WIN32)
-    target_compile_definitions(
-        uncompile_core
-        PUBLIC
-            UNCOMPILE_PLATFORM_WINDOWS=1
+if(MSVC)
+    target_compile_options(uncompile_core PRIVATE
+        /W4
+        /permissive-
     )
-elseif(APPLE)
-    target_compile_definitions(
-        uncompile_core
-        PUBLIC
-            UNCOMPILE_PLATFORM_MACOS=1
-    )
-elseif(UNIX)
-    target_compile_definitions(
-        uncompile_core
-        PUBLIC
-            UNCOMPILE_PLATFORM_LINUX=1
+else()
+    target_compile_options(uncompile_core PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wconversion
+        -Wsign-conversion
+        -Wshadow
     )
 endif()
 
-# ============================================================
-# Python extension module
-# ============================================================
+# --------------------------------------------------
+# Python bindings
+# --------------------------------------------------
 
-if(UNCOMPILE_BUILD_PYTHON)
+if(UNCOMPILE_BUILD_PYTHON AND TARGET pybind11::module)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/bindings.cpp")
+        pybind11_add_module(uncompile_native
+            src/bindings.cpp
+        )
 
-    pybind11_add_module(
-        uncompile_native
-        MODULE
-        src/bindings.cpp
-    )
+        target_link_libraries(uncompile_native
+            PRIVATE
+                uncompile::core
+        )
 
-    target_link_libraries(
-        uncompile_native
-        PRIVATE
-            uncompile::core
-    )
+        target_compile_features(uncompile_native PRIVATE cxx_std_23)
 
-    target_compile_features(
-        uncompile_native
-        PRIVATE
-            cxx_std_20
-    )
-
-    set_target_properties(
-        uncompile_native
-        PROPERTIES
-            CXX_STANDARD 20
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-    )
-
-    install(
-        TARGETS uncompile_native
-        LIBRARY DESTINATION uncompile
-        RUNTIME DESTINATION uncompile
-    )
-
+        install(TARGETS uncompile_native
+            LIBRARY DESTINATION .
+            RUNTIME DESTINATION .
+        )
+    else()
+        message(STATUS
+            "Python bindings skipped: src/bindings.cpp does not exist yet."
+        )
+    endif()
 endif()
 
-# ============================================================
+# --------------------------------------------------
 # Native tests
-# ============================================================
+# --------------------------------------------------
 
-if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
+if(UNCOMPILE_BUILD_TESTS)
+    if(BUILD_TESTING)
+        add_executable(uncompile_core_tests
+            tests/core_tests.cpp
+        )
 
-    add_executable(
-        uncompile_core_tests
-        tests/core_tests.cpp
-    )
+        target_link_libraries(uncompile_core_tests
+            PRIVATE
+                uncompile::core
+        )
 
-    target_link_libraries(
-        uncompile_core_tests
-        PRIVATE
-            uncompile::core
-    )
+        target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
 
-    target_compile_features(
-        uncompile_core_tests
-        PRIVATE
-            cxx_std_20
-    )
-
-    add_test(
-        NAME uncompile_core_tests
-        COMMAND uncompile_core_tests
-    )
-
+        add_test(
+            NAME uncompile_core_tests
+            COMMAND uncompile_core_tests
+        )
+    endif()
 endif()
 
-# ============================================================
+# --------------------------------------------------
 # Installation
-# ============================================================
+# --------------------------------------------------
 
-install(
-    TARGETS uncompile_core
+include(GNUInstallDirs)
+
+install(TARGETS uncompile_core
     EXPORT uncompileCoreTargets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 
-install(
-    DIRECTORY include/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+install(DIRECTORY include/uncompile
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
 
-message(STATUS "UNCOMPILE native core configured")
+install(EXPORT uncompileCoreTargets
+    FILE uncompileCoreTargets.cmake
+    NAMESPACE uncompile::
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/uncompile"
+)
