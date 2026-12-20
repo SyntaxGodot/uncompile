@@ -1,5 +1,3 @@
-# uncompile
-
 ### AI-Assisted Binary Reverse Engineering & Software Reconstruction
 
 <p align="center">
