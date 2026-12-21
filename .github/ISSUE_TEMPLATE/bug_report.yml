@@ -1,0 +1,159 @@
+name: Bug report
+description: Report a reproducible bug in uncompile.
+title: "[BUG] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug.
+
+        Please search existing issues before submitting.
+        Never attach confidential binaries, credentials, or private data.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Bug summary
+      description: Clearly describe the problem.
+      placeholder: What happened?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - CLI
+        - Binary detection
+        - PE analysis
+        - ELF analysis
+        - String extraction
+        - Symbol extraction
+        - Resource extraction
+        - AI-assisted analysis
+        - Reconstruction
+        - Verification
+        - C++ native core
+        - Python API
+        - Installation or build
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest reliable sequence of steps.
+      placeholder: |
+        1. Run ...
+        2. Provide ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: Describe what should happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      placeholder: Describe what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages and logs
+      description: Remove secrets, tokens, private paths, and sensitive information.
+      render: text
+    validations:
+      required: false
+
+  - type: input
+    id: version
+    attributes:
+      label: uncompile version or Git commit
+      placeholder: "0.1.0 or commit hash"
+    validations:
+      required: false
+
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "python --version"
+    validations:
+      required: false
+
+  - type: input
+    id: compiler
+    attributes:
+      label: C++ compiler and version
+      placeholder: "g++ --version or clang++ --version"
+    validations:
+      required: false
+
+  - type: input
+    id: cmake
+    attributes:
+      label: CMake version
+      placeholder: "cmake --version"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: operating_system
+    attributes:
+      label: Operating system
+      options:
+        - Windows 10
+        - Windows 11
+        - Ubuntu
+        - Debian
+        - Fedora
+        - macOS
+        - Arch Linux
+        - Other
+    validations:
+      required: false
+
+  - type: dropdown
+    id: binary_format
+    attributes:
+      label: Relevant binary format
+      options:
+        - PE
+        - ELF
+        - APK
+        - Mach-O
+        - WASM
+        - Unity
+        - Unreal Engine
+        - Unknown
+        - Not applicable
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Submission checklist
+      options:
+        - label: I searched existing issues.
+          required: true
+        - label: I provided reproducible information.
+          required: true
+        - label: I removed confidential information from logs and attachments.
+          required: true
