@@ -1,0 +1,64 @@
+name: C++ CI
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpp-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp-build:
+    name: C++23 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install C++ build tools on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build
+
+      - name: Install C++ build tools on Windows
+        if: runner.os == 'Windows'
+        run: |
+          choco install cmake ninja --yes --no-progress
+          echo "C:\Program Files\CMake\bin" >> $env:GITHUB_PATH
+          ninja --version
+          cmake --version
+
+      - name: Configure CMake
+        run: >
+          cmake -S . -B build
+          -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DUNCOMPILE_BUILD_PYTHON=OFF
+          -DUNCOMPILE_BUILD_TESTS=ON
+          -DUNCOMPILE_FETCH_DEPENDENCIES=OFF
+
+      - name: Build native core
+        run: cmake --build build --parallel 2
+
+      - name: Run C++ tests
+        run: ctest --test-dir build --output-on-failure
