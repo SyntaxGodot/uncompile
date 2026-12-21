@@ -1,0 +1,10 @@
+# Enable only funding platforms that have been configured and verified.
+# GitHub Sponsors:
+# github: YOUR_GITHUB_SPONSOR_USERNAME
+
+# Other supported platforms:
+# open_collective: YOUR_OPEN_COLLECTIVE_SLUG
+# ko_fi: YOUR_KOFI_USERNAME
+# liberapay: YOUR_LIBERAPAY_USERNAME
+# custom:
+#   - https://your-verified-funding-page.example
