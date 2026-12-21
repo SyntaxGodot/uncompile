@@ -1,0 +1,79 @@
+# Python implementation
+python:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "uncompile/**/*.py"
+          - "tests/python/**/*.py"
+
+# Native C++ implementation
+cpp:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "core_cpp/**/*.cpp"
+          - "core_cpp/**/*.hpp"
+          - "core_cpp/**/*.h"
+          - "core_cpp/CMakeLists.txt"
+
+# Binary analysis
+binary-analysis:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "uncompile/analysis/**"
+          - "core_cpp/src/*parser*"
+          - "core_cpp/include/uncompile/*parser*"
+
+# Resource extraction
+extraction:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "uncompile/extraction/**"
+          - "tests/python/test_extraction_*.py"
+
+# AI and model integration
+ai:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "uncompile/providers/**"
+          - "uncompile/refactor/**"
+
+# Verification and reconstruction
+verification:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "uncompile/verifier/**"
+          - "tests/integration/**"
+
+# Tests
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tests/**"
+          - "core_cpp/tests/**"
+
+# Build and CI infrastructure
+build:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "CMakeLists.txt"
+          - "pyproject.toml"
+          - "core_cpp/CMakeLists.txt"
+          - ".github/workflows/**"
+          - ".github/dependabot.yml"
+
+# Documentation
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "*.md"
+          - "docs/**"
+          - ".github/ISSUE_TEMPLATE/**"
+          - ".github/pull_request_template.md"
+
+# Security-sensitive changes
+security:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "SECURITY.md"
+          - "uncompile/utils/subprocess.py"
+          - "uncompile/utils/paths.py"
+          - "uncompile/extraction/**"
