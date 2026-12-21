@@ -1,0 +1,51 @@
+cff-version: 1.2.0
+message: >-
+  If you use uncompile in academic research, scientific publications,
+  software evaluation, or derivative research, please cite this software.
+type: software
+
+title: "uncompile: AI-Assisted Binary Reverse Engineering and Software Reconstruction"
+
+abstract: >-
+  uncompile is an open-source research-oriented system for binary analysis,
+  reverse engineering, resource extraction, AI-assisted code interpretation,
+  software reconstruction, and behavioral verification. It combines a
+  Python orchestration layer with a high-performance C++ native core.
+  Its research objective is to investigate evidence-based reconstruction
+  techniques and behavioral equivalence under explicit verification contracts.
+
+version: 0.1.0
+
+date-released: 2026-12-21
+
+license: MIT
+
+repository-code: "https://github.com/SyntaxGodot/uncompile"
+
+keywords:
+  - reverse engineering
+  - binary analysis
+  - program analysis
+  - software reconstruction
+  - artificial intelligence
+  - static analysis
+  - behavioral equivalence
+  - C++
+  - Python
+  - software preservation
+
+authors:
+  - family-names: "REPLACE_WITH_AUTHOR_FAMILY_NAME"
+    given-names: "REPLACE_WITH_AUTHOR_GIVEN_NAME"
+    affiliation: "REPLACE_WITH_AFFILIATION_OR_REMOVE"
+    orcid: "https://orcid.org/REPLACE_WITH_VERIFIED_ORCID"
+
+preferred-citation:
+  type: software
+  title: "uncompile: AI-Assisted Binary Reverse Engineering and Software Reconstruction"
+  authors:
+    - family-names: "REPLACE_WITH_AUTHOR_FAMILY_NAME"
+      given-names: "REPLACE_WITH_AUTHOR_GIVEN_NAME"
+  version: 0.1.0
+  year: 2026
+  license: MIT
