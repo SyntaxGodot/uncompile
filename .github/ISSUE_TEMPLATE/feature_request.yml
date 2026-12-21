@@ -1,0 +1,146 @@
+name: Feature request
+description: Propose a new capability or improvement for uncompile.
+title: "[FEATURE] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve uncompile.
+
+        Please explain the problem before proposing a solution.
+        Search existing issues to avoid duplicate proposals.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What limitation or problem should this feature address?
+      placeholder: |
+        Currently, uncompile cannot...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Proposed solution
+      description: Describe the capability you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe other approaches or existing workarounds.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target component
+      options:
+        - Python CLI
+        - Python API
+        - C++ native core
+        - Binary detection
+        - PE analysis
+        - ELF analysis
+        - Mach-O analysis
+        - APK analysis
+        - String and symbol extraction
+        - Resource extraction
+        - Control-flow and call-graph analysis
+        - AI-assisted analysis
+        - Source reconstruction
+        - Build generation
+        - Behavioral verification
+        - Security and sandboxing
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Suggested priority
+      options:
+        - Critical
+        - High
+        - Medium
+        - Low
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Expected scope
+      options:
+        - Small improvement
+        - New module
+        - Major architectural change
+        - Research prototype
+        - Experimental capability
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: technical_design
+    attributes:
+      label: Technical design
+      description: |
+        Optional implementation ideas, algorithms, data structures,
+        APIs, dependencies, or architectural considerations.
+      render: markdown
+    validations:
+      required: false
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How should we determine that this feature is complete?
+      placeholder: |
+        - [ ] Required behavior is implemented.
+        - [ ] Tests cover normal and edge cases.
+        - [ ] Documentation is updated.
+    validations:
+      required: false
+
+  - type: textarea
+    id: research
+    attributes:
+      label: Research references
+      description: |
+        Add relevant papers, specifications, repositories, benchmarks,
+        or technical references.
+      placeholder: Include URLs and explain their relevance.
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Add diagrams, examples, or other useful information.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Submission checklist
+      options:
+        - label: I searched existing issues and discussions.
+          required: true
+        - label: I described the problem and proposed solution.
+          required: true
+        - label: I considered security and compatibility implications.
+          required: true
