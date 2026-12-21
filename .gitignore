@@ -1,0 +1,132 @@
+# ============================================================
+# uncompile — Git Ignore Configuration
+# ============================================================
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+*.egg
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyright/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python packaging
+build/
+dist/
+wheels/
+pip-wheel-metadata/
+
+# C / C++ compiled artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.so
+*.dylib
+*.exe
+*.out
+*.pdb
+*.ilk
+*.exp
+*.pch
+*.gch
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+Makefile
+.ninja_deps
+.ninja_log
+
+# Build directories
+/build/
+/build-*/
+/cmake-build-*/
+
+# Generated native extensions
+uncompile_native*.pyd
+uncompile_native*.so
+uncompile_native*.dylib
+
+# IDEs and editors
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# Operating systems
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+*.bak
+*.old
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Generated analysis and reconstruction output
+.uncompile/
+.uncompile-cache/
+.uncompile-output/
+analysis-output/
+reconstructed/
+extracted/
+reports/
+artifacts/
+
+# Large binary samples and datasets
+*.bin
+*.elf
+*.apk
+*.rom
+*.iso
+*.dmg
+
+# Preserve intentional test fixtures
+!tests/fixtures/**/*.bin
+!tests/fixtures/**/*.elf
+!tests/fixtures/**/*.apk
+!tests/fixtures/**/*.rom
+
+# Generated documentation artifacts
+site/
+public/
