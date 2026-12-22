@@ -54,9 +54,31 @@ enum class SymbolConfidence : std::uint8_t {
 
 enum class SymbolExtractionErrorCode : std::uint8_t {
     InvalidInput,
+    InvalidOptions,
     UnsupportedFormat,
-    InvalidSymbolData,
+    MalformedSymbol,
     ExtractionLimitExceeded
+};
+
+struct UnifiedSymbol {
+    std::string name;
+    std::string decorated_name;
+
+    SymbolKind kind{SymbolKind::Unknown};
+    SymbolBinding binding{SymbolBinding::Unknown};
+    SymbolVisibility visibility{SymbolVisibility::Unknown};
+    SymbolSource source{SymbolSource::Unknown};
+    SymbolConfidence confidence{SymbolConfidence::Low};
+
+    std::uint64_t address{0};
+    std::uint64_t size{0};
+
+    std::uint32_t section_index{0};
+    std::uint32_t ordinal{0};
+
+    bool is_defined{false};
+    bool is_imported{false};
+    bool is_exported{false};
 };
 
 struct SymbolExtractionError {
@@ -65,66 +87,20 @@ struct SymbolExtractionError {
     };
 
     std::size_t offset{0};
-
     std::string message;
 };
 
-struct UnifiedSymbol {
-    std::string name;
-
-    std::string decorated_name;
-
-    SymbolKind kind{SymbolKind::Unknown};
-
-    SymbolBinding binding{SymbolBinding::Unknown};
-
-    SymbolVisibility visibility{SymbolVisibility::Unknown};
-
-    SymbolSource source{SymbolSource::Unknown};
-
-    SymbolConfidence confidence{SymbolConfidence::Low};
-
-    std::uint64_t address{0};
-
-    std::uint64_t size{0};
-
-    std::uint32_t section_index{0};
-
-    std::uint32_t ordinal{0};
-
-    bool is_defined{false};
-
-    bool is_imported{false};
-
-    bool is_exported{false};
-
-    [[nodiscard]]
-    bool has_address() const noexcept {
-        return address != 0;
-    }
-
-    [[nodiscard]]
-    bool is_function() const noexcept {
-        return kind == SymbolKind::Function;
-    }
-};
-
 struct SymbolExtractorOptions {
-    std::size_t maximum_symbols{1000000};
+    std::size_t maximum_symbols{250000};
 
     bool include_functions{true};
-
     bool include_objects{true};
-
-    bool include_imports{true};
-
-    bool include_exports{true};
-
     bool include_local_symbols{true};
-
-    bool include_undefined_symbols{false};
-
     bool include_section_symbols{false};
+
+    bool include_undefined_symbols{true};
+    bool include_imports{true};
+    bool include_exports{true};
 
     bool deduplicate_by_name_and_address{true};
 };
@@ -136,15 +112,15 @@ public:
     ) noexcept;
 
     [[nodiscard]]
+    const SymbolExtractorOptions& options() const noexcept;
+
+    [[nodiscard]]
     std::expected<std::vector<UnifiedSymbol>, SymbolExtractionError>
     extract(const ELFImage& image) const;
 
     [[nodiscard]]
     std::expected<std::vector<UnifiedSymbol>, SymbolExtractionError>
     extract(const PEImage& image) const;
-
-    [[nodiscard]]
-    const SymbolExtractorOptions& options() const noexcept;
 
 private:
     SymbolExtractorOptions options_;
@@ -164,5 +140,8 @@ const char* to_string(SymbolSource source) noexcept;
 
 [[nodiscard]]
 const char* to_string(SymbolConfidence confidence) noexcept;
+
+[[nodiscard]]
+const char* to_string(SymbolExtractionErrorCode code) noexcept;
 
 } // namespace uncompile
