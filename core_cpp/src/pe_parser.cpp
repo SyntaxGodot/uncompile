@@ -2,143 +2,117 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
-#include <cstdint>
 #include <limits>
-#include <string>
-#include <utility>
+#include <string_view>
 
 namespace uncompile {
 namespace {
 
+constexpr std::uint16_t PE_DOS_MAGIC = 0x5A4D;
+constexpr std::uint32_t PE_SIGNATURE = 0x00004550;
 constexpr std::uint16_t PE32_MAGIC = 0x010B;
 constexpr std::uint16_t PE32_PLUS_MAGIC = 0x020B;
-constexpr std::uint32_t PE_SIGNATURE = 0x00004550;
-constexpr std::size_t DOS_PE_OFFSET_POSITION = 0x3C;
-constexpr std::size_t COFF_HEADER_SIZE = 20;
-constexpr std::size_t SECTION_HEADER_SIZE = 40;
 
-PEError make_error(
+constexpr std::uint32_t IMAGE_FILE_EXECUTABLE_IMAGE = 0x0002;
+constexpr std::uint32_t IMAGE_FILE_DLL = 0x2000;
+
+constexpr std::uint32_t IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE = 0x0040;
+constexpr std::uint32_t IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA = 0x0020;
+
+[[nodiscard]]
+bool has_range(
+    std::span<const std::byte> data,
+    std::size_t offset,
+    std::size_t length
+) noexcept {
+    return offset <= data.size()
+        && length <= data.size() - offset;
+}
+
+[[nodiscard]]
+std::uint16_t u16(
+    std::span<const std::byte> data,
+    std::size_t offset
+) noexcept {
+    return static_cast<std::uint16_t>(
+        std::to_integer<std::uint8_t>(data[offset])
+        | (static_cast<std::uint16_t>(
+            std::to_integer<std::uint8_t>(data[offset + 1U])
+        ) << 8U)
+    );
+}
+
+[[nodiscard]]
+std::uint32_t u32(
+    std::span<const std::byte> data,
+    std::size_t offset
+) noexcept {
+    return static_cast<std::uint32_t>(
+        std::to_integer<std::uint8_t>(data[offset])
+        | (static_cast<std::uint32_t>(
+            std::to_integer<std::uint8_t>(data[offset + 1U])
+        ) << 8U)
+        | (static_cast<std::uint32_t>(
+            std::to_integer<std::uint8_t>(data[offset + 2U])
+        ) << 16U)
+        | (static_cast<std::uint32_t>(
+            std::to_integer<std::uint8_t>(data[offset + 3U])
+        ) << 24U)
+    );
+}
+
+[[nodiscard]]
+std::uint64_t u64(
+    std::span<const std::byte> data,
+    std::size_t offset
+) noexcept {
+    return static_cast<std::uint64_t>(u32(data, offset))
+        | (static_cast<std::uint64_t>(u32(data, offset + 4U)) << 32U);
+}
+
+[[nodiscard]]
+PEError error(
     PEErrorCode code,
-    std::uint64_t offset,
+    std::size_t offset,
     std::string message
 ) {
     return PEError{code, offset, std::move(message)};
 }
 
-template <typename T>
-std::expected<T, PEError> read_at(
-    std::span<const std::byte> data,
-    std::size_t offset,
-    T (BinaryReader::*reader_method)() noexcept
-) {
-    if (offset > data.size()) {
-        return std::unexpected(make_error(
-            PEErrorCode::TruncatedHeader,
-            offset,
-            "Read offset exceeds input size"
-        ));
-    }
-
-    BinaryReader reader(data.subspan(offset));
-
-    auto value = (reader.*reader_method)();
-
-    if (!value) {
-        return std::unexpected(make_error(
-            PEErrorCode::TruncatedHeader,
-            offset,
-            value.error().message
-        ));
-    }
-
-    return *value;
-}
-
-std::expected<std::span<const std::byte>, PEError>
-checked_slice(
-    std::span<const std::byte> data,
-    std::size_t offset,
-    std::size_t length
-) {
-    if (offset > data.size() ||
-        length > data.size() - offset) {
-        return std::unexpected(make_error(
-            PEErrorCode::TruncatedHeader,
-            offset,
-            "Requested PE structure extends beyond file boundary"
-        ));
-    }
-
-    return data.subspan(offset, length);
-}
-
-ArchitectureInfo architecture_from_machine(
-    std::uint16_t machine,
-    bool is_pe32_plus
-) {
-    ArchitectureInfo info{};
-    info.machine_id = machine;
-    info.endianness = BinaryEndianness::Little;
-
+[[nodiscard]]
+Architecture architecture_from_machine(
+    std::uint16_t machine
+) noexcept {
     switch (machine) {
         case 0x014C:
-            info.architecture = Architecture::X86;
-            info.bitness = Bitness::Bits32;
-            break;
-
+            return Architecture::X86;
         case 0x8664:
-            info.architecture = Architecture::X86_64;
-            info.bitness = Bitness::Bits64;
-            break;
-
+            return Architecture::X86_64;
         case 0x01C0:
-        case 0x01C2:
         case 0x01C4:
-            info.architecture = Architecture::ARM;
-            info.bitness = Bitness::Bits32;
-            break;
-
+            return Architecture::ARM;
         case 0xAA64:
-            info.architecture = Architecture::ARM64;
-            info.bitness = Bitness::Bits64;
-            break;
-
-        case 0x0200:
-            info.architecture = Architecture::IA64;
-            info.bitness = Bitness::Bits64;
-            break;
-
-        case 0x5032:
-            info.architecture = Architecture::RISC_V32;
-            info.bitness = Bitness::Bits32;
-            break;
-
-        case 0x5064:
-            info.architecture = Architecture::RISC_V64;
-            info.bitness = Bitness::Bits64;
-            break;
-
+            return Architecture::ARM64;
+        case 0x0166:
+            return Architecture::MIPS;
+        case 0x01F0:
+            return Architecture::PowerPC;
         default:
-            info.architecture = Architecture::Unknown;
-            info.bitness = is_pe32_plus
-                ? Bitness::Bits64
-                : Bitness::Bits32;
-            break;
+            return Architecture::Unknown;
     }
-
-    info.name = to_string(info.architecture);
-    return info;
 }
 
-std::string read_section_name(
-    std::span<const std::byte> bytes
+[[nodiscard]]
+std::string section_name(
+    std::span<const std::byte> data,
+    std::size_t offset
 ) {
     std::string name;
-    name.reserve(bytes.size());
+    name.reserve(8);
 
-    for (const std::byte byte : bytes) {
-        const auto value = std::to_integer<unsigned char>(byte);
+    for (std::size_t index = 0; index < 8; ++index) {
+        const auto value =
+            std::to_integer<std::uint8_t>(data[offset + index]);
 
         if (value == 0) {
             break;
@@ -150,20 +124,6 @@ std::string read_section_name(
     return name;
 }
 
-bool overlaps(
-    std::uint64_t first_start,
-    std::uint64_t first_size,
-    std::uint64_t second_start,
-    std::uint64_t second_size
-) noexcept {
-    if (first_size == 0 || second_size == 0) {
-        return false;
-    }
-
-    return first_start < second_start + second_size
-        && second_start < first_start + first_size;
-}
-
 } // namespace
 
 PEParser::PEParser(PEParserOptions options) noexcept
@@ -173,578 +133,371 @@ const PEParserOptions& PEParser::options() const noexcept {
     return options_;
 }
 
-std::expected<PEImage, PEError> PEParser::parse(
-    std::span<const std::byte> data
-) const {
-    if (data.size() < 64U) {
-        return std::unexpected(make_error(
-            PEErrorCode::TruncatedHeader,
-            0,
-            "File is too small to contain a complete DOS header"
+bool PEImage::has_import_directory() const noexcept {
+    return optional_header.data_directories.size() > 1U
+        && optional_header.data_directories[1].present();
+}
+
+bool PEImage::has_export_directory() const noexcept {
+    return !optional_header.data_directories.empty()
+        && optional_header.data_directories[0].present();
+}
+
+bool PEImage::has_resource_directory() const noexcept {
+    return optional_header.data_directories.size() > 2U
+        && optional_header.data_directories[2].present();
+}
+
+bool PEImage::has_debug_directory() const noexcept {
+    return optional_header.data_directories.size() > 6U
+        && optional_header.data_directories[6].present();
+}
+
+std::expected<PEImage, PEError>
+PEParser::parse(std::span<const std::byte> data) const {
+    if (data.empty()) {
+        return std::unexpected(error(
+            PEErrorCode::EmptyInput, 0, "Input is empty"
         ));
     }
 
-    // --------------------------------------------------------
-    // 1. DOS header
-    // --------------------------------------------------------
-
-    auto dos_magic = read_at(
-        data,
-        0,
-        &BinaryReader::read_u16
-    );
-
-    if (!dos_magic) {
-        return std::unexpected(dos_magic.error());
-    }
-
-    if (*dos_magic != 0x5A4D) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidDOSSignature,
-            0,
-            "Invalid DOS signature; expected MZ"
+    if (!has_range(data, 0, 64)) {
+        return std::unexpected(error(
+            PEErrorCode::TruncatedHeader, 0,
+            "DOS header is truncated"
         ));
     }
 
-    auto pe_offset_result = read_at(
-        data,
-        DOS_PE_OFFSET_POSITION,
-        &BinaryReader::read_u32
-    );
-
-    if (!pe_offset_result) {
-        return std::unexpected(pe_offset_result.error());
+    if (u16(data, 0) != PE_DOS_MAGIC) {
+        return std::unexpected(error(
+            PEErrorCode::InvalidDOSSignature, 0,
+            "Invalid DOS MZ signature"
+        ));
     }
 
-    const std::uint32_t pe_offset = *pe_offset_result;
+    const std::uint32_t pe_offset = u32(data, 0x3C);
 
     if (pe_offset > data.size() ||
-        data.size() - pe_offset < 4U + COFF_HEADER_SIZE) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidPEOffset,
-            pe_offset,
-            "PE header offset is outside the valid file range"
+        data.size() - pe_offset < 24U) {
+        return std::unexpected(error(
+            PEErrorCode::InvalidPEOffset, 0x3C,
+            "PE header offset is outside the file"
         ));
     }
 
-    PEImage image{};
-    image.dos_header.magic = *dos_magic;
-    image.dos_header.pe_header_offset = pe_offset;
+    const std::size_t pe = static_cast<std::size_t>(pe_offset);
 
-    // --------------------------------------------------------
-    // 2. PE signature
-    // --------------------------------------------------------
-
-    auto signature = read_at(
-        data,
-        pe_offset,
-        &BinaryReader::read_u32
-    );
-
-    if (!signature || *signature != PE_SIGNATURE) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidPESignature,
-            pe_offset,
+    if (u32(data, pe) != PE_SIGNATURE) {
+        return std::unexpected(error(
+            PEErrorCode::InvalidPESignature, pe,
             "Invalid PE signature"
         ));
     }
 
-    // --------------------------------------------------------
-    // 3. COFF file header
-    // --------------------------------------------------------
+    const std::size_t coff = pe + 4U;
 
-    const std::size_t coff_offset =
-        static_cast<std::size_t>(pe_offset) + 4U;
+    PEImage image;
+    image.pe_header_offset = pe_offset;
+    image.dos_header.magic = u16(data, 0);
+    image.dos_header.pe_header_offset = pe_offset;
 
-    auto coff_bytes = checked_slice(
-        data,
-        coff_offset,
-        COFF_HEADER_SIZE
-    );
+    image.file_header.machine = u16(data, coff);
+    image.file_header.number_of_sections = u16(data, coff + 2U);
+    image.file_header.timestamp = u32(data, coff + 4U);
+    image.file_header.symbol_table_offset = u32(data, coff + 8U);
+    image.file_header.number_of_symbols = u32(data, coff + 12U);
+    image.file_header.optional_header_size = u16(data, coff + 16U);
+    image.file_header.characteristics = u16(data, coff + 18U);
 
-    if (!coff_bytes) {
-        return std::unexpected(coff_bytes.error());
-    }
-
-    BinaryReader coff_reader(*coff_bytes);
-
-    auto machine = coff_reader.read_u16();
-    auto sections = coff_reader.read_u16();
-    auto timestamp = coff_reader.read_u32();
-    auto symbol_offset = coff_reader.read_u32();
-    auto symbol_count = coff_reader.read_u32();
-    auto optional_size = coff_reader.read_u16();
-    auto characteristics = coff_reader.read_u16();
-
-    if (!machine || !sections || !timestamp ||
-        !symbol_offset || !symbol_count ||
-        !optional_size || !characteristics) {
-        return std::unexpected(make_error(
-            PEErrorCode::TruncatedHeader,
-            coff_offset,
-            "Unable to read complete COFF header"
+    if (image.file_header.number_of_sections == 0 ||
+        image.file_header.number_of_sections > options_.maximum_sections) {
+        return std::unexpected(error(
+            PEErrorCode::InvalidSectionTable, coff + 2U,
+            "Invalid or excessive PE section count"
         ));
     }
 
-    if (*sections > options_.maximum_sections) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidSectionTable,
-            coff_offset + 2U,
-            "Section count exceeds configured parser limit"
+    const std::size_t optional_offset = coff + 20U;
+    const std::size_t optional_size =
+        image.file_header.optional_header_size;
+
+    if (!has_range(data, optional_offset, optional_size) ||
+        optional_size < 2U) {
+        return std::unexpected(error(
+            PEErrorCode::TruncatedHeader, optional_offset,
+            "Optional header is truncated"
         ));
     }
 
-    image.coff_header = PECOFFHeader{
-        *machine,
-        *sections,
-        *timestamp,
-        *symbol_offset,
-        *symbol_count,
-        *optional_size,
-        *characteristics
-    };
+    const std::uint16_t magic = u16(data, optional_offset);
 
-    // --------------------------------------------------------
-    // 4. Optional header
-    // --------------------------------------------------------
-
-    const std::size_t optional_offset =
-        coff_offset + COFF_HEADER_SIZE;
-
-    auto optional_bytes = checked_slice(
-        data,
-        optional_offset,
-        *optional_size
-    );
-
-    if (!optional_bytes) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidOptionalHeader,
-            optional_offset,
-            "Optional header exceeds file boundaries"
-        ));
-    }
-
-    BinaryReader optional_reader(*optional_bytes);
-
-    auto magic = optional_reader.read_u16();
-
-    if (!magic) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidOptionalHeader,
-            optional_offset,
-            "Optional header is missing its magic field"
-        ));
-    }
-
-    const bool is_pe32_plus = *magic == PE32_PLUS_MAGIC;
-
-    if (*magic != PE32_MAGIC &&
-        *magic != PE32_PLUS_MAGIC) {
-        return std::unexpected(make_error(
-            PEErrorCode::UnsupportedOptionalHeader,
-            optional_offset,
+    if (magic != PE32_MAGIC && magic != PE32_PLUS_MAGIC) {
+        return std::unexpected(error(
+            PEErrorCode::UnsupportedOptionalHeader, optional_offset,
             "Unsupported PE optional header magic"
         ));
     }
 
-    const std::size_t minimum_optional_size =
-        is_pe32_plus ? 112U : 96U;
+    const bool is_plus = magic == PE32_PLUS_MAGIC;
+    const std::size_t minimum_optional_size = is_plus ? 112U : 96U;
 
-    if (*optional_size < minimum_optional_size) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidOptionalHeader,
-            optional_offset,
-            "Optional header is shorter than its required fixed fields"
+    if (optional_size < minimum_optional_size) {
+        return std::unexpected(error(
+            PEErrorCode::InvalidOptionalHeader, optional_offset,
+            "Optional header is smaller than the required fixed fields"
         ));
     }
 
-    PEOptionalHeader& opt = image.optional_header;
-    opt.magic = *magic;
-    opt.is_pe32_plus = is_pe32_plus;
+    auto& opt = image.optional_header;
+    opt.magic = magic;
+    opt.is_pe32_plus = is_plus;
+    opt.linker_major_version =
+        std::to_integer<std::uint8_t>(data[optional_offset + 2U]);
+    opt.linker_minor_version =
+        std::to_integer<std::uint8_t>(data[optional_offset + 3U]);
+    opt.size_of_code = u32(data, optional_offset + 4U);
+    opt.size_of_initialized_data = u32(data, optional_offset + 8U);
+    opt.size_of_uninitialized_data = u32(data, optional_offset + 12U);
+    opt.address_of_entry_point = u32(data, optional_offset + 16U);
+    opt.base_of_code = u32(data, optional_offset + 20U);
 
-    auto linker_major = optional_reader.read_u8();
-    auto linker_minor = optional_reader.read_u8();
-    auto code_size = optional_reader.read_u32();
-    auto initialized_size = optional_reader.read_u32();
-    auto uninitialized_size = optional_reader.read_u32();
-    auto entry_point = optional_reader.read_u32();
-    auto base_code = optional_reader.read_u32();
-
-    if (!linker_major || !linker_minor ||
-        !code_size || !initialized_size ||
-        !uninitialized_size || !entry_point || !base_code) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidOptionalHeader,
-            optional_offset,
-            "Unable to read required optional header fields"
-        ));
-    }
-
-    opt.major_linker_version = *linker_major;
-    opt.minor_linker_version = *linker_minor;
-    opt.size_of_code = *code_size;
-    opt.size_of_initialized_data = *initialized_size;
-    opt.size_of_uninitialized_data = *uninitialized_size;
-    opt.address_of_entry_point = *entry_point;
-    opt.base_of_code = *base_code;
-
-    if (is_pe32_plus) {
-        auto image_base = optional_reader.read_u64();
-
-        if (!image_base) {
-            return std::unexpected(make_error(
-                PEErrorCode::InvalidOptionalHeader,
-                optional_offset + 24U,
-                "Unable to read PE32+ image base"
-            ));
-        }
-
-        opt.image_base = *image_base;
+    if (is_plus) {
+        opt.image_base = u64(data, optional_offset + 24U);
     } else {
-        auto base_data = optional_reader.read_u32();
-        auto image_base = optional_reader.read_u32();
-
-        if (!base_data || !image_base) {
-            return std::unexpected(make_error(
-                PEErrorCode::InvalidOptionalHeader,
-                optional_offset + 24U,
-                "Unable to read PE32 image base fields"
+        if (optional_size < 32U) {
+            return std::unexpected(error(
+                PEErrorCode::InvalidOptionalHeader, optional_offset,
+                "PE32 optional header is truncated"
             ));
         }
-
-        opt.image_base = *image_base;
+        opt.image_base = u32(data, optional_offset + 28U);
     }
 
-    auto section_alignment = optional_reader.read_u32();
-    auto file_alignment = optional_reader.read_u32();
-    auto os_major = optional_reader.read_u16();
-    auto os_minor = optional_reader.read_u16();
-    auto image_major = optional_reader.read_u16();
-    auto image_minor = optional_reader.read_u16();
-    auto subsystem_major = optional_reader.read_u16();
-    auto subsystem_minor = optional_reader.read_u16();
-    auto win32_version = optional_reader.read_u32();
-    auto image_size = optional_reader.read_u32();
-    auto headers_size = optional_reader.read_u32();
-    auto checksum = optional_reader.read_u32();
-    auto subsystem = optional_reader.read_u16();
-    auto dll_characteristics = optional_reader.read_u16();
+    const std::size_t common_offset = optional_offset + 32U;
+    opt.section_alignment = u32(data, common_offset);
+    opt.file_alignment = u32(data, common_offset + 4U);
+    opt.operating_system_major_version = u16(data, common_offset + 8U);
+    opt.operating_system_minor_version = u16(data, common_offset + 10U);
+    opt.image_major_version = u16(data, common_offset + 12U);
+    opt.image_minor_version = u16(data, common_offset + 14U);
+    opt.subsystem_major_version = u16(data, common_offset + 16U);
+    opt.subsystem_minor_version = u16(data, common_offset + 18U);
+    opt.size_of_image = u32(data, common_offset + 20U);
+    opt.size_of_headers = u32(data, common_offset + 24U);
+    opt.checksum = u32(data, common_offset + 28U);
+    opt.subsystem = u16(data, common_offset + 32U);
+    opt.dll_characteristics = u16(data, common_offset + 34U);
 
-    if (!section_alignment || !file_alignment ||
-        !os_major || !os_minor || !image_major ||
-        !image_minor || !subsystem_major ||
-        !subsystem_minor || !win32_version ||
-        !image_size || !headers_size || !checksum ||
-        !subsystem || !dll_characteristics) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidOptionalHeader,
-            optional_offset,
-            "Optional header contains incomplete version or image fields"
-        ));
-    }
+    const std::size_t stack_offset = optional_offset + (is_plus ? 72U : 72U);
 
-    opt.section_alignment = *section_alignment;
-    opt.file_alignment = *file_alignment;
-    opt.major_operating_system_version = *os_major;
-    opt.minor_operating_system_version = *os_minor;
-    opt.major_image_version = *image_major;
-    opt.minor_image_version = *image_minor;
-    opt.major_subsystem_version = *subsystem_major;
-    opt.minor_subsystem_version = *subsystem_minor;
-    opt.win32_version_value = *win32_version;
-    opt.size_of_image = *image_size;
-    opt.size_of_headers = *headers_size;
-    opt.checksum = *checksum;
-    opt.subsystem = *subsystem;
-    opt.dll_characteristics = *dll_characteristics;
-
-    if (is_pe32_plus) {
-        auto stack_reserve = optional_reader.read_u64();
-        auto stack_commit = optional_reader.read_u64();
-        auto heap_reserve = optional_reader.read_u64();
-        auto heap_commit = optional_reader.read_u64();
-
-        if (!stack_reserve || !stack_commit ||
-            !heap_reserve || !heap_commit) {
-            return std::unexpected(make_error(
-                PEErrorCode::InvalidOptionalHeader,
-                optional_offset + 72U,
-                "Unable to read PE32+ stack and heap fields"
-            ));
-        }
-
-        opt.stack_reserve_size = *stack_reserve;
-        opt.stack_commit_size = *stack_commit;
-        opt.heap_reserve_size = *heap_reserve;
-        opt.heap_commit_size = *heap_commit;
+    if (is_plus) {
+        opt.stack_reserve_size = u64(data, stack_offset);
+        opt.stack_commit_size = u64(data, stack_offset + 8U);
+        opt.heap_reserve_size = u64(data, stack_offset + 16U);
+        opt.heap_commit_size = u64(data, stack_offset + 24U);
+        opt.loader_flags = u32(data, stack_offset + 32U);
+        opt.number_of_rva_and_sizes = u32(data, stack_offset + 36U);
     } else {
-        auto stack_reserve = optional_reader.read_u32();
-        auto stack_commit = optional_reader.read_u32();
-        auto heap_reserve = optional_reader.read_u32();
-        auto heap_commit = optional_reader.read_u32();
-
-        if (!stack_reserve || !stack_commit ||
-            !heap_reserve || !heap_commit) {
-            return std::unexpected(make_error(
-                PEErrorCode::InvalidOptionalHeader,
-                optional_offset + 72U,
-                "Unable to read PE32 stack and heap fields"
-            ));
-        }
-
-        opt.stack_reserve_size = *stack_reserve;
-        opt.stack_commit_size = *stack_commit;
-        opt.heap_reserve_size = *heap_reserve;
-        opt.heap_commit_size = *heap_commit;
-    }
-
-    auto loader_flags = optional_reader.read_u32();
-    auto directory_count = optional_reader.read_u32();
-
-    if (!loader_flags || !directory_count) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidOptionalHeader,
-            optional_offset,
-            "Unable to read data directory count"
-        ));
-    }
-
-    opt.loader_flags = *loader_flags;
-    opt.number_of_rva_and_sizes = *directory_count;
-
-    if (*directory_count > options_.maximum_data_directories) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidDataDirectory,
-            optional_offset,
-            "Data directory count exceeds configured parser limit"
-        ));
+        opt.stack_reserve_size = u32(data, stack_offset);
+        opt.stack_commit_size = u32(data, stack_offset + 4U);
+        opt.heap_reserve_size = u32(data, stack_offset + 8U);
+        opt.heap_commit_size = u32(data, stack_offset + 12U);
+        opt.loader_flags = u32(data, stack_offset + 16U);
+        opt.number_of_rva_and_sizes = u32(data, stack_offset + 20U);
     }
 
     const std::size_t directory_offset =
-        is_pe32_plus ? 112U : 96U;
+        optional_offset + (is_plus ? 112U : 96U);
 
     const std::size_t available_directory_bytes =
-        static_cast<std::size_t>(*optional_size) - directory_offset;
+        optional_size - (is_plus ? 112U : 96U);
 
-    const std::size_t available_directories =
+    const std::size_t directory_capacity =
         available_directory_bytes / 8U;
 
-    if (*directory_count > available_directories) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidDataDirectory,
-            optional_offset + directory_offset,
-            "Declared data directories exceed optional header boundaries"
-        ));
+    const std::size_t directory_count = std::min({
+        static_cast<std::size_t>(opt.number_of_rva_and_sizes),
+        options_.maximum_data_directories,
+        directory_capacity
+    });
+
+    opt.data_directories.reserve(directory_count);
+
+    for (std::size_t index = 0; index < directory_count; ++index) {
+        const std::size_t offset = directory_offset + index * 8U;
+
+        opt.data_directories.push_back(PEDataDirectory{
+            u32(data, offset),
+            u32(data, offset + 4U)
+        });
     }
 
-    opt.data_directories.reserve(*directory_count);
+    const std::size_t section_table =
+        optional_offset + optional_size;
 
-    for (std::uint32_t index = 0;
-         index < *directory_count;
-         ++index) {
-        auto address = optional_reader.read_u32();
-        auto size = optional_reader.read_u32();
+    constexpr std::size_t section_header_size = 40U;
 
-        if (!address || !size) {
-            return std::unexpected(make_error(
-                PEErrorCode::InvalidDataDirectory,
-                optional_offset + directory_offset
-                    + static_cast<std::uint64_t>(index) * 8U,
-                "Unable to read data directory entry"
-            ));
-        }
+    const std::size_t section_count =
+        image.file_header.number_of_sections;
 
-        opt.data_directories.push_back(
-            PEDataDirectory{*address, *size}
-        );
-    }
-
-    // --------------------------------------------------------
-    // 5. Section table
-    // --------------------------------------------------------
-
-    const std::size_t section_table_offset =
-        optional_offset + static_cast<std::size_t>(*optional_size);
-
-    if (*sections > 0U &&
-        static_cast<std::size_t>(*sections) >
-            (std::numeric_limits<std::size_t>::max()
-                - section_table_offset) / SECTION_HEADER_SIZE) {
-        return std::unexpected(make_error(
-            PEErrorCode::IntegerOverflow,
-            section_table_offset,
+    if (section_count >
+        (std::numeric_limits<std::size_t>::max() - section_table)
+            / section_header_size) {
+        return std::unexpected(error(
+            PEErrorCode::ArithmeticOverflow, section_table,
             "Section table size calculation overflow"
         ));
     }
 
     const std::size_t section_table_size =
-        static_cast<std::size_t>(*sections) * SECTION_HEADER_SIZE;
+        section_count * section_header_size;
 
-    auto section_bytes = checked_slice(
-        data,
-        section_table_offset,
-        section_table_size
-    );
-
-    if (!section_bytes) {
-        return std::unexpected(make_error(
-            PEErrorCode::InvalidSectionTable,
-            section_table_offset,
-            "Section table extends beyond file boundaries"
+    if (!has_range(data, section_table, section_table_size)) {
+        return std::unexpected(error(
+            PEErrorCode::InvalidSectionTable, section_table,
+            "Section table exceeds file bounds"
         ));
     }
 
-    BinaryReader section_reader(*section_bytes);
-    image.sections.reserve(*sections);
+    image.sections.reserve(section_count);
 
-    for (std::uint16_t index = 0;
-         index < *sections;
-         ++index) {
-        auto name_bytes = section_reader.read_bytes(8U);
-        auto virtual_size = section_reader.read_u32();
-        auto virtual_address = section_reader.read_u32();
-        auto raw_size = section_reader.read_u32();
-        auto raw_offset = section_reader.read_u32();
-        auto relocation_offset = section_reader.read_u32();
-        auto line_offset = section_reader.read_u32();
-        auto relocation_count = section_reader.read_u16();
-        auto line_count = section_reader.read_u16();
-        auto section_characteristics = section_reader.read_u32();
+    for (std::size_t index = 0; index < section_count; ++index) {
+        const std::size_t offset =
+            section_table + index * section_header_size;
 
-        if (!name_bytes || !virtual_size ||
-            !virtual_address || !raw_size ||
-            !raw_offset || !relocation_offset ||
-            !line_offset || !relocation_count ||
-            !line_count || !section_characteristics) {
-            return std::unexpected(make_error(
-                PEErrorCode::InvalidSectionTable,
-                section_table_offset
-                    + static_cast<std::uint64_t>(index)
-                        * SECTION_HEADER_SIZE,
-                "Unable to read complete section header"
-            ));
-        }
-
-        PESectionHeader section{};
-
-        section.name = read_section_name(*name_bytes);
-        section.virtual_size = *virtual_size;
-        section.virtual_address = *virtual_address;
-        section.raw_data_size = *raw_size;
-        section.raw_data_offset = *raw_offset;
-        section.relocation_offset = *relocation_offset;
-        section.line_number_offset = *line_offset;
-        section.relocation_count = *relocation_count;
-        section.line_number_count = *line_count;
-        section.characteristics = *section_characteristics;
+        PESection section;
+        section.name = section_name(data, offset);
+        section.virtual_size = u32(data, offset + 8U);
+        section.virtual_address = u32(data, offset + 12U);
+        section.raw_data_size = u32(data, offset + 16U);
+        section.raw_data_offset = u32(data, offset + 20U);
+        section.relocation_offset = u32(data, offset + 24U);
+        section.line_number_offset = u32(data, offset + 28U);
+        section.relocation_count = u16(data, offset + 32U);
+        section.line_number_count = u16(data, offset + 34U);
+        section.characteristics = u32(data, offset + 36U);
 
         if (options_.validate_section_ranges &&
-            section.raw_data_size > 0U) {
-            const std::uint64_t raw_end =
-                static_cast<std::uint64_t>(section.raw_data_offset)
-                + section.raw_data_size;
-
-            if (raw_end > data.size()) {
-                return std::unexpected(make_error(
-                    PEErrorCode::InvalidSectionRange,
-                    section.raw_data_offset,
-                    "Section raw data extends beyond file boundaries"
+            section.raw_data_size != 0U) {
+            if (section.raw_data_offset > data.size() ||
+                section.raw_data_size >
+                    data.size() - section.raw_data_offset) {
+                return std::unexpected(error(
+                    PEErrorCode::InvalidSectionTable, offset + 20U,
+                    "Section raw data extends beyond file bounds"
                 ));
-            }
-        }
-
-        if (options_.reject_overlapping_sections) {
-            for (const auto& previous : image.sections) {
-                if (overlaps(
-                    section.virtual_address,
-                    section.mapped_size(),
-                    previous.virtual_address,
-                    previous.mapped_size()
-                )) {
-                    return std::unexpected(make_error(
-                        PEErrorCode::InvalidSectionRange,
-                        section.virtual_address,
-                        "Overlapping virtual section ranges detected"
-                    ));
-                }
             }
         }
 
         image.sections.push_back(std::move(section));
     }
 
-    // --------------------------------------------------------
-    // 6. Normalized metadata
-    // --------------------------------------------------------
+    const Architecture arch =
+        architecture_from_machine(image.file_header.machine);
 
     image.metadata.format = BinaryFormat::PortableExecutable;
-    image.metadata.kind =
-        (image.coff_header.characteristics & 0x2000U) != 0
-            ? BinaryKind::SharedLibrary
-            : BinaryKind::Executable;
-
-    image.metadata.architecture =
-        architecture_from_machine(*machine, is_pe32_plus);
-
-    image.metadata.file_size =
-        static_cast<std::uint64_t>(data.size());
-
+    image.metadata.architecture.architecture = arch;
+    image.metadata.architecture.bitness =
+        is_plus ? Bitness::Bits64 : Bitness::Bits32;
+    image.metadata.architecture.endianness =
+        BinaryEndianness::Little;
+    image.metadata.architecture.machine_id =
+        image.file_header.machine;
+    image.metadata.architecture.name = to_string(arch);
+    image.metadata.file_size = data.size();
     image.metadata.entry_point =
         opt.address_of_entry_point;
-
-    image.metadata.image_base =
-        opt.image_base;
-
-    image.metadata.format_version =
-        is_pe32_plus ? "PE32+" : "PE32";
-
+    image.metadata.image_base = opt.image_base;
     image.metadata.operating_system = "Windows";
 
-    switch (opt.subsystem) {
-        case 1:
-            image.metadata.subsystem = "Native";
-            break;
-        case 2:
-            image.metadata.subsystem = "Windows GUI";
-            break;
-        case 3:
-            image.metadata.subsystem = "Windows Console";
-            break;
-        case 5:
-            image.metadata.subsystem = "OS/2 Console";
-            break;
-        case 7:
-            image.metadata.subsystem = "POSIX Console";
-            break;
-        case 9:
-            image.metadata.subsystem = "Windows CE";
-            break;
-        case 10:
-            image.metadata.subsystem = "EFI Application";
-            break;
-        case 14:
-            image.metadata.subsystem = "Xbox";
-            break;
-        default:
-            image.metadata.subsystem = "Unknown";
-            break;
+    if ((image.file_header.characteristics &
+         IMAGE_FILE_DLL) != 0U) {
+        image.metadata.kind = BinaryKind::SharedLibrary;
+    } else if ((image.file_header.characteristics &
+                IMAGE_FILE_EXECUTABLE_IMAGE) != 0U) {
+        image.metadata.kind = BinaryKind::Executable;
     }
 
     image.metadata.is_position_independent =
-        (opt.dll_characteristics & 0x0040U) != 0;
+        (opt.dll_characteristics &
+         IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) != 0U;
 
-    image.metadata.has_debug_information =
-        opt.data_directories.size() > 6U &&
-        opt.data_directories[6].present();
+    image.metadata.subsystem =
+        opt.subsystem == 2U ? "Windows GUI" :
+        opt.subsystem == 3U ? "Windows Console" :
+        "Other";
 
-    for (const auto& section : image.sections) {
-        image.metadata.detected_features.push_back(
-            "section:" + section.name
+    if ((opt.dll_characteristics &
+         IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) != 0U) {
+        image.metadata.detected_features.emplace_back(
+            "High entropy virtual addresses"
         );
     }
 
     return image;
+}
+
+std::expected<std::uint64_t, PEError>
+PEParser::rva_to_offset(
+    const PEImage& image,
+    std::uint32_t rva,
+    std::size_t file_size
+) const noexcept {
+    if (rva < image.optional_header.size_of_headers) {
+        if (rva >= file_size) {
+            return std::unexpected(error(
+                PEErrorCode::InvalidRVA, rva,
+                "Header RVA lies outside file bounds"
+            ));
+        }
+
+        return static_cast<std::uint64_t>(rva);
+    }
+
+    for (const auto& section : image.sections) {
+        const std::uint64_t section_start =
+            section.virtual_address;
+
+        const std::uint64_t virtual_extent =
+            std::max(
+                section.virtual_size,
+                section.raw_data_size
+            );
+
+        const std::uint64_t requested = rva;
+
+        if (requested < section_start ||
+            requested - section_start >= virtual_extent) {
+            continue;
+        }
+
+        const std::uint64_t delta =
+            requested - section_start;
+
+        if (delta >= section.raw_data_size) {
+            return std::unexpected(error(
+                PEErrorCode::InvalidRVA, rva,
+                "RVA refers to uninitialized virtual section data"
+            ));
+        }
+
+        const std::uint64_t offset =
+            static_cast<std::uint64_t>(section.raw_data_offset) + delta;
+
+        if (offset >= file_size) {
+            return std::unexpected(error(
+                PEErrorCode::InvalidRVA, rva,
+                "Translated file offset is outside file bounds"
+            ));
+        }
+
+        return offset;
+    }
+
+    return std::unexpected(error(
+        PEErrorCode::InvalidRVA, rva,
+        "RVA does not belong to a mapped PE section"
+    ));
 }
 
 } // namespace uncompile
