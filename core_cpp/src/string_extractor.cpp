@@ -12,251 +12,154 @@ StringExtractionError make_error(
     std::size_t offset,
     std::string message
 ) {
-    return StringExtractionError{
-        code,
-        offset,
-        std::move(message)
-    };
-}
-
-std::uint8_t byte_at(
-    std::span<const std::byte> data,
-    std::size_t offset
-) noexcept {
-    return std::to_integer<std::uint8_t>(data[offset]);
+    return {code, offset, std::move(message)};
 }
 
 bool is_ascii_printable(std::uint8_t value) noexcept {
-    return value >= 0x20U && value <= 0x7eU;
+    return value >= 0x20 && value <= 0x7E;
 }
 
 bool is_unicode_printable(std::uint32_t value) noexcept {
-    if (value < 0x20U) {
+    if (value < 0x20) {
         return false;
     }
 
-    if (value >= 0x7fU && value <= 0x9fU) {
+    if (value >= 0x7F && value <= 0x9F) {
         return false;
     }
 
-    if (value >= 0xd800U && value <= 0xdfffU) {
+    if (value > 0x10FFFF) {
         return false;
     }
 
-    if (value > 0x10ffffU) {
-        return false;
-    }
-
-    if ((value & 0xffffU) == 0xfffeU ||
-        (value & 0xffffU) == 0xffffU) {
+    if (value >= 0xD800 && value <= 0xDFFF) {
         return false;
     }
 
     return true;
 }
 
-void append_utf8(
-    std::string& output,
-    std::uint32_t codepoint
-) {
-    if (codepoint <= 0x7fU) {
+void append_utf8(std::string& output, std::uint32_t codepoint) {
+    if (codepoint <= 0x7F) {
         output.push_back(static_cast<char>(codepoint));
-    } else if (codepoint <= 0x7ffU) {
+    } else if (codepoint <= 0x7FF) {
+        output.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+    } else if (codepoint <= 0xFFFF) {
+        output.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
         output.push_back(static_cast<char>(
-            0xc0U | (codepoint >> 6U)
+            0x80 | ((codepoint >> 6) & 0x3F)
         ));
-        output.push_back(static_cast<char>(
-            0x80U | (codepoint & 0x3fU)
-        ));
-    } else if (codepoint <= 0xffffU) {
-        output.push_back(static_cast<char>(
-            0xe0U | (codepoint >> 12U)
-        ));
-        output.push_back(static_cast<char>(
-            0x80U | ((codepoint >> 6U) & 0x3fU)
-        ));
-        output.push_back(static_cast<char>(
-            0x80U | (codepoint & 0x3fU)
-        ));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
     } else {
+        output.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
         output.push_back(static_cast<char>(
-            0xf0U | (codepoint >> 18U)
+            0x80 | ((codepoint >> 12) & 0x3F)
         ));
         output.push_back(static_cast<char>(
-            0x80U | ((codepoint >> 12U) & 0x3fU)
+            0x80 | ((codepoint >> 6) & 0x3F)
         ));
-        output.push_back(static_cast<char>(
-            0x80U | ((codepoint >> 6U) & 0x3fU)
-        ));
-        output.push_back(static_cast<char>(
-            0x80U | (codepoint & 0x3fU)
-        ));
+        output.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
     }
 }
-
-struct DecodedCodepoint {
-    std::uint32_t value{0};
-    std::size_t length{0};
-};
 
 bool decode_utf8(
     std::span<const std::byte> data,
     std::size_t offset,
-    DecodedCodepoint& decoded
+    std::uint32_t& codepoint,
+    std::size_t& width
 ) noexcept {
-    if (offset >= data.size()) {
-        return false;
-    }
+    const auto first = std::to_integer<std::uint8_t>(data[offset]);
 
-    const auto first = byte_at(data, offset);
-
-    if (first <= 0x7fU) {
-        decoded = {first, 1};
+    if (first <= 0x7F) {
+        codepoint = first;
+        width = 1;
         return true;
     }
 
-    std::size_t length = 0;
     std::uint32_t value = 0;
-    std::uint32_t minimum = 0;
+    std::size_t count = 0;
 
-    if (first >= 0xc2U && first <= 0xdfU) {
-        length = 2;
-        value = first & 0x1fU;
-        minimum = 0x80U;
-    } else if (first >= 0xe0U && first <= 0xefU) {
-        length = 3;
-        value = first & 0x0fU;
-        minimum = 0x800U;
-    } else if (first >= 0xf0U && first <= 0xf4U) {
-        length = 4;
-        value = first & 0x07U;
-        minimum = 0x10000U;
+    if (first >= 0xC2 && first <= 0xDF) {
+        value = first & 0x1F;
+        count = 2;
+    } else if (first >= 0xE0 && first <= 0xEF) {
+        value = first & 0x0F;
+        count = 3;
+    } else if (first >= 0xF0 && first <= 0xF4) {
+        value = first & 0x07;
+        count = 4;
     } else {
         return false;
     }
 
-    if (length > data.size() - offset) {
+    if (count > data.size() - offset) {
         return false;
     }
 
-    for (std::size_t i = 1; i < length; ++i) {
-        const auto next = byte_at(data, offset + i);
+    for (std::size_t i = 1; i < count; ++i) {
+        const auto next =
+            std::to_integer<std::uint8_t>(data[offset + i]);
 
-        if ((next & 0xc0U) != 0x80U) {
+        if ((next & 0xC0) != 0x80) {
             return false;
         }
 
-        value = (value << 6U) | (next & 0x3fU);
+        value = (value << 6) | (next & 0x3F);
     }
 
-    if (value < minimum ||
-        value > 0x10ffffU ||
-        (value >= 0xd800U && value <= 0xdfffU)) {
+    if ((count == 3 && value < 0x800) ||
+        (count == 4 && value < 0x10000) ||
+        !is_unicode_printable(value)) {
         return false;
     }
 
-    decoded = {value, length};
+    codepoint = value;
+    width = count;
     return true;
 }
 
-std::uint16_t read_u16(
-    std::span<const std::byte> data,
-    std::size_t offset,
-    bool little_endian
+bool same_result(
+    const ExtractedString& left,
+    const ExtractedString& right
 ) noexcept {
-    const auto first = byte_at(data, offset);
-    const auto second = byte_at(data, offset + 1);
-
-    if (little_endian) {
-        return static_cast<std::uint16_t>(
-            first | (static_cast<std::uint16_t>(second) << 8U)
-        );
-    }
-
-    return static_cast<std::uint16_t>(
-        (static_cast<std::uint16_t>(first) << 8U) | second
-    );
+    return left.offset == right.offset &&
+           left.encoding == right.encoding &&
+           left.value == right.value;
 }
 
-bool decode_utf16(
-    std::span<const std::byte> data,
-    std::size_t offset,
-    bool little_endian,
-    DecodedCodepoint& decoded
-) noexcept {
-    if (offset > data.size() || data.size() - offset < 2) {
-        return false;
-    }
-
-    const auto first = read_u16(data, offset, little_endian);
-
-    if (first >= 0xd800U && first <= 0xdbffU) {
-        if (data.size() - offset < 4) {
-            return false;
-        }
-
-        const auto second = read_u16(
-            data,
-            offset + 2,
-            little_endian
-        );
-
-        if (second < 0xdc00U || second > 0xdfffU) {
-            return false;
-        }
-
-        const auto high = static_cast<std::uint32_t>(
-            first - 0xd800U
-        );
-
-        const auto low = static_cast<std::uint32_t>(
-            second - 0xdc00U
-        );
-
-        decoded.value = 0x10000U + (high << 10U) + low;
-        decoded.length = 4;
-        return true;
-    }
-
-    if (first >= 0xdc00U && first <= 0xdfffU) {
-        return false;
-    }
-
-    decoded = {first, 2};
-    return true;
-}
-
-std::expected<void, StringExtractionError> validate_options(
+void append_result(
+    std::vector<ExtractedString>& results,
+    ExtractedString result,
     const StringExtractorOptions& options
 ) {
-    if (options.minimum_length == 0 ||
-        options.maximum_string_length == 0 ||
-        options.maximum_input_size == 0 ||
-        options.maximum_results == 0 ||
-        options.minimum_length > options.maximum_string_length) {
-        return std::unexpected(make_error(
-            StringExtractionErrorCode::InvalidOptions,
-            0,
-            "String extraction limits are invalid."
-        ));
+    if (result.value.empty()) {
+        return;
     }
 
-    return {};
+    if (options.deduplicate_overlapping) {
+        const auto duplicate = std::find_if(
+            results.begin(),
+            results.end(),
+            [&](const ExtractedString& existing) {
+                return same_result(existing, result);
+            }
+        );
+
+        if (duplicate != results.end()) {
+            return;
+        }
+    }
+
+    results.push_back(std::move(result));
 }
 
-std::expected<void, StringExtractionError> append_result(
-    std::vector<ExtractedString>& results,
+std::expected<void, StringExtractionError> check_limit(
+    const std::vector<ExtractedString>& results,
     const StringExtractorOptions& options,
-    std::string value,
-    std::size_t offset,
-    std::size_t byte_length,
-    StringEncoding encoding
+    std::size_t offset
 ) {
-    if (value.size() < options.minimum_length) {
-        return {};
-    }
-
-    if (results.size() >= options.maximum_results) {
+    if (results.size() >= options.maximum_strings) {
         return std::unexpected(make_error(
             StringExtractionErrorCode::ExtractionLimitExceeded,
             offset,
@@ -264,17 +167,10 @@ std::expected<void, StringExtractionError> append_result(
         ));
     }
 
-    results.push_back(ExtractedString{
-        std::move(value),
-        static_cast<std::uint64_t>(offset),
-        static_cast<std::uint64_t>(byte_length),
-        encoding
-    });
-
     return {};
 }
 
-std::expected<void, StringExtractionError> extract_ascii_impl(
+std::expected<void, StringExtractionError> extract_ascii(
     std::span<const std::byte> data,
     const StringExtractorOptions& options,
     std::vector<ExtractedString>& results
@@ -282,115 +178,94 @@ std::expected<void, StringExtractionError> extract_ascii_impl(
     std::size_t cursor = 0;
 
     while (cursor < data.size()) {
-        if (!is_ascii_printable(byte_at(data, cursor))) {
-            ++cursor;
-            continue;
-        }
-
-        const auto start = cursor;
+        const std::size_t start = cursor;
         std::string value;
 
         while (cursor < data.size() &&
-               is_ascii_printable(byte_at(data, cursor)) &&
                value.size() < options.maximum_string_length) {
-            value.push_back(static_cast<char>(
-                byte_at(data, cursor)
-            ));
-            ++cursor;
-        }
+            const auto byte =
+                std::to_integer<std::uint8_t>(data[cursor]);
 
-        auto result = append_result(
-            results,
-            options,
-            std::move(value),
-            start,
-            cursor - start,
-            StringEncoding::ASCII
-        );
-
-        if (!result) {
-            return std::unexpected(result.error());
-        }
-
-        // Skip the remainder of an overlong run rather than emitting
-        // several misleading fragments from one continuous string.
-        if (cursor < data.size() &&
-            is_ascii_printable(byte_at(data, cursor))) {
-            while (cursor < data.size() &&
-                   is_ascii_printable(byte_at(data, cursor))) {
-                ++cursor;
-            }
-        }
-    }
-
-    return {};
-}
-
-std::expected<void, StringExtractionError> extract_utf8_impl(
-    std::span<const std::byte> data,
-    const StringExtractorOptions& options,
-    std::vector<ExtractedString>& results
-) {
-    std::size_t cursor = 0;
-
-    while (cursor < data.size()) {
-        DecodedCodepoint first;
-
-        if (!decode_utf8(data, cursor, first) ||
-            !is_unicode_printable(first.value)) {
-            ++cursor;
-            continue;
-        }
-
-        const auto start = cursor;
-        std::string value;
-        bool contains_multibyte = false;
-
-        while (cursor < data.size()) {
-            DecodedCodepoint decoded;
-
-            if (!decode_utf8(data, cursor, decoded) ||
-                !is_unicode_printable(decoded.value)) {
+            if (!is_ascii_printable(byte)) {
                 break;
             }
 
-            if (decoded.length > options.maximum_string_length -
-                std::min(options.maximum_string_length, value.size())) {
-                break;
-            }
-
-            if (decoded.length > 1) {
-                contains_multibyte = true;
-            }
-
-            for (std::size_t i = 0; i < decoded.length; ++i) {
-                value.push_back(static_cast<char>(
-                    byte_at(data, cursor + i)
-                ));
-            }
-
-            cursor += decoded.length;
+            value.push_back(static_cast<char>(byte));
+            ++cursor;
         }
 
-        if (contains_multibyte || options.include_ascii_only_utf8) {
-            auto result = append_result(
-                results,
-                options,
+        if (value.size() >= options.minimum_string_length) {
+            auto limit = check_limit(results, options, start);
+            if (!limit) {
+                return limit;
+            }
+
+            append_result(results, {
                 std::move(value),
+                StringEncoding::ASCII,
                 start,
-                cursor - start,
-                StringEncoding::UTF8
-            );
-
-            if (!result) {
-                return std::unexpected(result.error());
-            }
+                cursor - start
+            }, options);
         }
 
         if (cursor == start) {
             ++cursor;
-        } else if (cursor < data.size()) {
-            // Avoid repeatedly examining continuation bytes.
+        }
+    }
+
+    return {};
+}
+
+std::expected<void, StringExtractionError> extract_utf8(
+    std::span<const std::byte> data,
+    const StringExtractorOptions& options,
+    std::vector<ExtractedString>& results
+) {
+    std::size_t cursor = 0;
+
+    while (cursor < data.size()) {
+        const std::size_t start = cursor;
+        std::string value;
+        std::size_t character_count = 0;
+        bool contains_multibyte = false;
+
+        while (cursor < data.size() &&
+               cursor - start < options.maximum_string_length) {
+            std::uint32_t codepoint = 0;
+            std::size_t width = 0;
+
+            if (!decode_utf8(data, cursor, codepoint, width)) {
+                break;
+            }
+
+            if (codepoint == 0) {
+                break;
+            }
+
+            contains_multibyte |= width > 1;
+            append_utf8(value, codepoint);
+            cursor += width;
+            ++character_count;
+        }
+
+        const bool eligible =
+            contains_multibyte || options.include_ascii_only_utf8;
+
+        if (eligible && character_count >= options.minimum_string_length) {
+            auto limit = check_limit(results, options, start);
+            if (!limit) {
+                return limit;
+            }
+
+            append_result(results, {
+                std::move(value),
+                StringEncoding::UTF8,
+                start,
+                cursor - start
+            }, options);
+        }
+
+        if (cursor == start) {
             ++cursor;
         }
     }
@@ -398,7 +273,7 @@ std::expected<void, StringExtractionError> extract_utf8_impl(
     return {};
 }
 
-std::expected<void, StringExtractionError> extract_utf16_impl(
+std::expected<void, StringExtractionError> extract_utf16(
     std::span<const std::byte> data,
     const StringExtractorOptions& options,
     std::vector<ExtractedString>& results,
@@ -406,104 +281,91 @@ std::expected<void, StringExtractionError> extract_utf16_impl(
 ) {
     std::size_t cursor = 0;
 
-    const auto encoding = little_endian
-        ? StringEncoding::UTF16LE
-        : StringEncoding::UTF16BE;
-
     while (cursor + 1 < data.size()) {
-        DecodedCodepoint first;
-
-        if (!decode_utf16(data, cursor, little_endian, first) ||
-            !is_unicode_printable(first.value)) {
-            ++cursor;
-            continue;
-        }
-
-        const auto start = cursor;
+        const std::size_t start = cursor;
         std::string value;
+        std::size_t character_count = 0;
 
-        while (cursor + 1 < data.size()) {
-            DecodedCodepoint decoded;
+        while (cursor + 1 < data.size() &&
+               cursor - start <= options.maximum_string_length &&
+               options.maximum_string_length - (cursor - start) >= 2) {
+            const auto first =
+                std::to_integer<std::uint8_t>(data[cursor]);
+            const auto second =
+                std::to_integer<std::uint8_t>(data[cursor + 1]);
 
-            if (!decode_utf16(data, cursor, little_endian, decoded) ||
-                !is_unicode_printable(decoded.value)) {
+            std::uint16_t unit = little_endian
+                ? static_cast<std::uint16_t>(first | (second << 8))
+                : static_cast<std::uint16_t>((first << 8) | second);
+
+            if (unit == 0) {
                 break;
             }
 
-            if (decoded.value <= 0xffffU) {
-                if (value.size() >= options.maximum_string_length) {
+            cursor += 2;
+            std::uint32_t codepoint = unit;
+
+            if (unit >= 0xD800 && unit <= 0xDBFF) {
+                if (cursor + 1 >= data.size()) {
                     break;
                 }
-            } else if (value.size() >
-                       options.maximum_string_length - 4) {
+
+                const auto third =
+                    std::to_integer<std::uint8_t>(data[cursor]);
+                const auto fourth =
+                    std::to_integer<std::uint8_t>(data[cursor + 1]);
+
+                const std::uint16_t low = little_endian
+                    ? static_cast<std::uint16_t>(third | (fourth << 8))
+                    : static_cast<std::uint16_t>((third << 8) | fourth);
+
+                if (low < 0xDC00 || low > 0xDFFF) {
+                    break;
+                }
+
+                cursor += 2;
+                codepoint = 0x10000 +
+                    ((static_cast<std::uint32_t>(unit) - 0xD800) << 10) +
+                    (static_cast<std::uint32_t>(low) - 0xDC00);
+            } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
                 break;
             }
 
-            append_utf8(value, decoded.value);
-            cursor += decoded.length;
+            if (!is_unicode_printable(codepoint)) {
+                break;
+            }
+
+            append_utf8(value, codepoint);
+            ++character_count;
         }
 
-        auto result = append_result(
-            results,
-            options,
-            std::move(value),
-            start,
-            cursor - start,
-            encoding
-        );
+        if (character_count >= options.minimum_string_length) {
+            auto limit = check_limit(results, options, start);
+            if (!limit) {
+                return limit;
+            }
 
-        if (!result) {
-            return std::unexpected(result.error());
+            append_result(results, {
+                std::move(value),
+                little_endian
+                    ? StringEncoding::UTF16LE
+                    : StringEncoding::UTF16BE,
+                start,
+                cursor - start
+            }, options);
         }
 
         if (cursor == start) {
-            ++cursor;
+            cursor += 2;
         }
     }
 
     return {};
 }
 
-void deduplicate_results(
-    std::vector<ExtractedString>& results
-) {
-    std::sort(
-        results.begin(),
-        results.end(),
-        [](const ExtractedString& left,
-           const ExtractedString& right) {
-            if (left.offset != right.offset) {
-                return left.offset < right.offset;
-            }
-
-            if (left.byte_length != right.byte_length) {
-                return left.byte_length > right.byte_length;
-            }
-
-            return left.encoding < right.encoding;
-        }
-    );
-
-    results.erase(
-        std::unique(
-            results.begin(),
-            results.end(),
-            [](const ExtractedString& left,
-               const ExtractedString& right) {
-                return left.offset == right.offset &&
-                       left.byte_length == right.byte_length &&
-                       left.value == right.value;
-            }
-        ),
-        results.end()
-    );
-}
-
 } // namespace
 
-StringExtractor::StringExtractor(
-    StringExtractorOptions options
-) noexcept
+StringExtractor::StringExtractor(StringExtractorOptions options)
     : options_(std::move(options)) {}
 
 const StringExtractorOptions&
@@ -512,144 +374,89 @@ StringExtractor::options() const noexcept {
 }
 
 std::expected<std::vector<ExtractedString>, StringExtractionError>
-StringExtractor::extract(
-    std::span<const std::byte> data
-) const {
-    auto valid = validate_options(options_);
-
-    if (!valid) {
-        return std::unexpected(valid.error());
-    }
-
-    if (data.empty()) {
+StringExtractor::extract(std::span<const std::byte> data) const {
+    if (options_.minimum_string_length == 0 ||
+        options_.maximum_string_length == 0 ||
+        options_.maximum_strings == 0 ||
+        options_.minimum_string_length > options_.maximum_string_length) {
         return std::unexpected(make_error(
-            StringExtractionErrorCode::EmptyInput,
+            StringExtractionErrorCode::InvalidOptions,
             0,
-            "Cannot extract strings from empty input."
-        ));
-    }
-
-    if (data.size() > options_.maximum_input_size) {
-        return std::unexpected(make_error(
-            StringExtractionErrorCode::InputTooLarge,
-            0,
-            "Input exceeds the configured maximum size."
+            "Invalid string extraction limits."
         ));
     }
 
     std::vector<ExtractedString> results;
 
     if (options_.extract_ascii) {
-        auto status = extract_ascii_impl(data, options_, results);
+        auto status = extract_ascii(data, options_, results);
         if (!status) {
             return std::unexpected(status.error());
         }
     }
 
     if (options_.extract_utf8) {
-        auto status = extract_utf8_impl(data, options_, results);
+        auto status = extract_utf8(data, options_, results);
         if (!status) {
             return std::unexpected(status.error());
         }
     }
 
     if (options_.extract_utf16le) {
-        auto status = extract_utf16_impl(
-            data,
-            options_,
-            results,
-            true
-        );
-
+        auto status = extract_utf16(data, options_, results, true);
         if (!status) {
             return std::unexpected(status.error());
         }
     }
 
     if (options_.extract_utf16be) {
-        auto status = extract_utf16_impl(
-            data,
-            options_,
-            results,
-            false
-        );
-
+        auto status = extract_utf16(data, options_, results, false);
         if (!status) {
             return std::unexpected(status.error());
         }
     }
 
-    if (options_.deduplicate_overlapping) {
-        deduplicate_results(results);
-    } else {
-        std::sort(
-            results.begin(),
-            results.end(),
-            [](const ExtractedString& left,
-               const ExtractedString& right) {
+    std::sort(
+        results.begin(),
+        results.end(),
+        [](const ExtractedString& left, const ExtractedString& right) {
+            if (left.offset != right.offset) {
                 return left.offset < right.offset;
             }
-        );
-    }
+
+            return left.encoding < right.encoding;
+        }
+    );
 
     return results;
-}
-
-std::expected<std::vector<ExtractedString>, StringExtractionError>
-StringExtractor::extract_ascii(
-    std::span<const std::byte> data
-) const {
-    auto options = options_;
-    options.extract_ascii = true;
-    options.extract_utf8 = false;
-    options.extract_utf16le = false;
-    options.extract_utf16be = false;
-
-    return StringExtractor(options).extract(data);
-}
-
-std::expected<std::vector<ExtractedString>, StringExtractionError>
-StringExtractor::extract_utf16le(
-    std::span<const std::byte> data
-) const {
-    auto options = options_;
-    options.extract_ascii = false;
-    options.extract_utf8 = false;
-    options.extract_utf16le = true;
-    options.extract_utf16be = false;
-
-    return StringExtractor(options).extract(data);
-}
-
-std::expected<std::vector<ExtractedString>, StringExtractionError>
-StringExtractor::extract_utf16be(
-    std::span<const std::byte> data
-) const {
-    auto options = options_;
-    options.extract_ascii = false;
-    options.extract_utf8 = false;
-    options.extract_utf16le = false;
-    options.extract_utf16be = true;
-
-    return StringExtractor(options).extract(data);
 }
 
 const char* to_string(StringEncoding encoding) noexcept {
     switch (encoding) {
         case StringEncoding::ASCII:
             return "ASCII";
-
         case StringEncoding::UTF8:
             return "UTF-8";
-
         case StringEncoding::UTF16LE:
             return "UTF-16LE";
-
         case StringEncoding::UTF16BE:
             return "UTF-16BE";
     }
 
-    return "Unknown";
+    return "unknown";
+}
+
+const char* to_string(StringExtractionErrorCode code) noexcept {
+    switch (code) {
+        case StringExtractionErrorCode::InvalidInput:
+            return "invalid-input";
+        case StringExtractionErrorCode::InvalidOptions:
+            return "invalid-options";
+        case StringExtractionErrorCode::ExtractionLimitExceeded:
+            return "extraction-limit-exceeded";
+    }
+
+    return "unknown";
 }
 
 } // namespace uncompile
