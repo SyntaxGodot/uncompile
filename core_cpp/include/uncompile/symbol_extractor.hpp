@@ -1,159 +1,148 @@
 #pragma once
 
+#include "uncompile/elf_parser.hpp"
+#include "uncompile/pe_parser.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <span>
 #include <string>
 #include <vector>
 
 namespace uncompile {
 
-/// Binary format from which a symbol was extracted.
-enum class SymbolBinaryFormat : std::uint8_t {
-    ELF,
-    PE,
-    Unknown
-};
-
-/// Classification of a binary symbol.
-enum class SymbolType : std::uint8_t {
-    NoType,
-    Object,
+enum class SymbolKind : std::uint8_t {
+    Unknown,
     Function,
-    Section,
-    File,
-    Common,
-    TLS,
+    Object,
     Import,
     Export,
-    Forwarder,
-    Unknown
+    Section,
+    File,
+    Debug
 };
 
-/// Linkage or binding associated with a symbol.
 enum class SymbolBinding : std::uint8_t {
+    Unknown,
     Local,
     Global,
-    Weak,
-    Unique,
-    Unknown
+    Weak
 };
 
-/// Visibility associated with a symbol.
 enum class SymbolVisibility : std::uint8_t {
+    Unknown,
     Default,
     Internal,
     Hidden,
-    Protected,
-    Unknown
+    Protected
 };
 
-/// A normalized symbol extracted from a binary.
-struct ExtractedSymbol {
-    /// Original symbol name.
-    std::string name;
-
-    /// Demangled name when available.
-    std::string demangled_name;
-
-    /// Virtual address or relative symbol value.
-    std::uint64_t address{0};
-
-    /// Symbol size in bytes, if known.
-    std::uint64_t size{0};
-
-    /// Section index, if applicable.
-    std::uint32_t section_index{0};
-
-    /// Raw symbol-table index.
-    std::uint32_t table_index{0};
-
-    /// Symbol classification.
-    SymbolType type{SymbolType::Unknown};
-
-    /// Symbol linkage.
-    SymbolBinding binding{SymbolBinding::Unknown};
-
-    /// Symbol visibility.
-    SymbolVisibility visibility{SymbolVisibility::Unknown};
-
-    /// Originating binary format.
-    SymbolBinaryFormat format{SymbolBinaryFormat::Unknown};
-
-    /// True when the symbol is undefined in this binary.
-    bool undefined{false};
-
-    /// True when the symbol is exported or externally visible.
-    bool exported{false};
-
-    /// True when the symbol is imported from another module.
-    bool imported{false};
+enum class SymbolSource : std::uint8_t {
+    Unknown,
+    ELFStaticSymbolTable,
+    ELFDynamicSymbolTable,
+    PEExportDirectory,
+    PEImportDirectory,
+    PESectionMetadata
 };
 
-/// Error categories for symbol extraction.
+enum class SymbolConfidence : std::uint8_t {
+    Low,
+    Medium,
+    High
+};
+
 enum class SymbolExtractionErrorCode : std::uint8_t {
     InvalidInput,
     UnsupportedFormat,
-    MalformedTable,
-    InvalidStringTable,
-    ResourceLimitExceeded
+    InvalidSymbolData,
+    ExtractionLimitExceeded
 };
 
-/// Error information returned by symbol extraction.
 struct SymbolExtractionError {
     SymbolExtractionErrorCode code{
         SymbolExtractionErrorCode::InvalidInput
     };
 
+    std::size_t offset{0};
+
     std::string message;
 };
 
-/// Extraction configuration.
-struct SymbolExtractorOptions {
-    /// Extract local symbols.
-    bool include_local{true};
+struct UnifiedSymbol {
+    std::string name;
 
-    /// Extract global symbols.
-    bool include_global{true};
+    std::string decorated_name;
 
-    /// Extract weak symbols.
-    bool include_weak{true};
+    SymbolKind kind{SymbolKind::Unknown};
 
-    /// Include symbols with empty names.
-    bool include_unnamed{false};
+    SymbolBinding binding{SymbolBinding::Unknown};
 
-    /// Include undefined symbols.
-    bool include_undefined{true};
+    SymbolVisibility visibility{SymbolVisibility::Unknown};
 
-    /// Maximum number of symbols returned.
-    std::size_t maximum_symbols{1'000'000};
+    SymbolSource source{SymbolSource::Unknown};
 
-    /// Attempt C++ name demangling.
-    bool demangle_cpp{true};
+    SymbolConfidence confidence{SymbolConfidence::Low};
+
+    std::uint64_t address{0};
+
+    std::uint64_t size{0};
+
+    std::uint32_t section_index{0};
+
+    std::uint32_t ordinal{0};
+
+    bool is_defined{false};
+
+    bool is_imported{false};
+
+    bool is_exported{false};
+
+    [[nodiscard]]
+    bool has_address() const noexcept {
+        return address != 0;
+    }
+
+    [[nodiscard]]
+    bool is_function() const noexcept {
+        return kind == SymbolKind::Function;
+    }
 };
 
-/// Extracts and normalizes symbols from supported binary formats.
+struct SymbolExtractorOptions {
+    std::size_t maximum_symbols{1000000};
+
+    bool include_functions{true};
+
+    bool include_objects{true};
+
+    bool include_imports{true};
+
+    bool include_exports{true};
+
+    bool include_local_symbols{true};
+
+    bool include_undefined_symbols{false};
+
+    bool include_section_symbols{false};
+
+    bool deduplicate_by_name_and_address{true};
+};
+
 class SymbolExtractor {
 public:
-    /// Construct an extractor with the supplied options.
-    explicit SymbolExtractor(SymbolExtractorOptions options = {});
+    explicit SymbolExtractor(
+        SymbolExtractorOptions options = {}
+    ) noexcept;
 
-    /// Extract symbols from an ELF binary.
     [[nodiscard]]
-    std::expected<
-        std::vector<ExtractedSymbol>,
-        SymbolExtractionError
-    > extract_elf(std::span<const std::byte> data) const;
+    std::expected<std::vector<UnifiedSymbol>, SymbolExtractionError>
+    extract(const ELFImage& image) const;
 
-    /// Extract symbols from a PE binary.
     [[nodiscard]]
-    std::expected<
-        std::vector<ExtractedSymbol>,
-        SymbolExtractionError
-    > extract_pe(std::span<const std::byte> data) const;
+    std::expected<std::vector<UnifiedSymbol>, SymbolExtractionError>
+    extract(const PEImage& image) const;
 
-    /// Return the active extraction options.
     [[nodiscard]]
     const SymbolExtractorOptions& options() const noexcept;
 
@@ -161,16 +150,19 @@ private:
     SymbolExtractorOptions options_;
 };
 
-/// Convert a symbol type to a readable name.
 [[nodiscard]]
-const char* to_string(SymbolType type) noexcept;
+const char* to_string(SymbolKind kind) noexcept;
 
-/// Convert a symbol binding to a readable name.
 [[nodiscard]]
 const char* to_string(SymbolBinding binding) noexcept;
 
-/// Convert a symbol visibility to a readable name.
 [[nodiscard]]
 const char* to_string(SymbolVisibility visibility) noexcept;
+
+[[nodiscard]]
+const char* to_string(SymbolSource source) noexcept;
+
+[[nodiscard]]
+const char* to_string(SymbolConfidence confidence) noexcept;
 
 } // namespace uncompile
