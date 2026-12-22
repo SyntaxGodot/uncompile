@@ -70,7 +70,7 @@ jobs:
         run: python -m build --sdist
 
       - name: Upload source distribution
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: uncompile-source-distribution
           path: dist/*.tar.gz
