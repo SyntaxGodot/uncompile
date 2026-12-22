@@ -11,15 +11,13 @@ SymbolExtractionError make_error(
     std::size_t offset,
     std::string message
 ) {
-    return SymbolExtractionError{
-        code,
-        offset,
-        std::move(message)
-    };
+    return {code, offset, std::move(message)};
 }
 
 SymbolKind map_elf_symbol_kind(std::uint8_t type) noexcept {
     switch (type) {
+        case 0:
+            return SymbolKind::Unknown;
         case 1:
             return SymbolKind::Object;
         case 2:
@@ -28,6 +26,10 @@ SymbolKind map_elf_symbol_kind(std::uint8_t type) noexcept {
             return SymbolKind::Section;
         case 4:
             return SymbolKind::File;
+        case 6:
+            return SymbolKind::Object;
+        case 10:
+            return SymbolKind::Function;
         default:
             return SymbolKind::Unknown;
     }
@@ -49,7 +51,7 @@ SymbolBinding map_elf_binding(std::uint8_t binding) noexcept {
 SymbolVisibility map_elf_visibility(
     std::uint8_t visibility
 ) noexcept {
-    switch (visibility) {
+    switch (visibility & 0x03U) {
         case 0:
             return SymbolVisibility::Default;
         case 1:
@@ -58,46 +60,34 @@ SymbolVisibility map_elf_visibility(
             return SymbolVisibility::Hidden;
         case 3:
             return SymbolVisibility::Protected;
-        default:
-            return SymbolVisibility::Unknown;
     }
+
+    return SymbolVisibility::Unknown;
 }
 
-bool should_include(
-    const ELFSymbol& symbol,
+bool is_symbol_kind_enabled(
+    SymbolKind kind,
     const SymbolExtractorOptions& options
 ) noexcept {
-    const auto kind = map_elf_symbol_kind(symbol.type);
+    switch (kind) {
+        case SymbolKind::Function:
+            return options.include_functions;
 
-    if (kind == SymbolKind::Function && !options.include_functions) {
-        return false;
+        case SymbolKind::Object:
+            return options.include_objects;
+
+        case SymbolKind::Section:
+            return options.include_section_symbols;
+
+        case SymbolKind::Unknown:
+        case SymbolKind::Import:
+        case SymbolKind::Export:
+        case SymbolKind::File:
+        case SymbolKind::Debug:
+            return true;
     }
 
-    if (kind == SymbolKind::Object && !options.include_objects) {
-        return false;
-    }
-
-    if (kind == SymbolKind::Section && !options.include_section_symbols) {
-        return false;
-    }
-
-    if (symbol.binding == 0 && !options.include_local_symbols) {
-        return false;
-    }
-
-    const bool undefined = symbol.section_index == 0;
-
-    if (undefined && !options.include_undefined_symbols &&
-        !options.include_imports) {
-        return false;
-    }
-
-    if (!undefined && symbol.binding != 0 &&
-        !options.include_exports) {
-        return false;
-    }
-
-    return true;
+    return false;
 }
 
 bool is_duplicate(
@@ -109,8 +99,9 @@ bool is_duplicate(
            left.kind == right.kind;
 }
 
-void deduplicate(
-    std::vector<UnifiedSymbol>& symbols
+void sort_and_deduplicate(
+    std::vector<UnifiedSymbol>& symbols,
+    bool enabled
 ) {
     std::sort(
         symbols.begin(),
@@ -127,6 +118,10 @@ void deduplicate(
             return left.kind < right.kind;
         }
     );
+
+    if (!enabled) {
+        return;
+    }
 
     symbols.erase(
         std::unique(
@@ -154,9 +149,9 @@ std::expected<std::vector<UnifiedSymbol>, SymbolExtractionError>
 SymbolExtractor::extract(const ELFImage& image) const {
     if (options_.maximum_symbols == 0) {
         return std::unexpected(make_error(
-            SymbolExtractionErrorCode::InvalidInput,
+            SymbolExtractionErrorCode::InvalidOptions,
             0,
-            "Maximum symbol count must be greater than zero."
+            "maximum_symbols must be greater than zero."
         ));
     }
 
@@ -167,7 +162,34 @@ SymbolExtractor::extract(const ELFImage& image) const {
     ));
 
     for (const auto& source : image.symbols) {
-        if (!should_include(source, options_)) {
+        const SymbolKind kind = map_elf_symbol_kind(source.type);
+        const SymbolBinding binding = map_elf_binding(source.binding);
+
+        const bool defined = source.section_index != 0;
+        const bool imported = !defined;
+        const bool exported =
+            defined && binding != SymbolBinding::Local;
+
+        if (!is_symbol_kind_enabled(kind, options_)) {
+            continue;
+        }
+
+        if (binding == SymbolBinding::Local &&
+            !options_.include_local_symbols) {
+            continue;
+        }
+
+        if (imported &&
+            !options_.include_undefined_symbols &&
+            !options_.include_imports) {
+            continue;
+        }
+
+        if (imported && !options_.include_imports) {
+            continue;
+        }
+
+        if (exported && !options_.include_exports) {
             continue;
         }
 
@@ -175,21 +197,22 @@ SymbolExtractor::extract(const ELFImage& image) const {
             return std::unexpected(make_error(
                 SymbolExtractionErrorCode::ExtractionLimitExceeded,
                 result.size(),
-                "Symbol extraction limit exceeded."
+                "Maximum symbol extraction limit exceeded."
             ));
         }
 
         UnifiedSymbol symbol;
-
         symbol.name = source.name;
         symbol.decorated_name = source.name;
-        symbol.kind = map_elf_symbol_kind(source.type);
-        symbol.binding = map_elf_binding(source.binding);
+
+        symbol.kind = kind;
+        symbol.binding = binding;
         symbol.visibility = map_elf_visibility(source.visibility);
 
-        // ELFImage currently flattens .symtab and .dynsym into one
-        // collection. Preserve unknown provenance instead of guessing.
+        // The current ELFImage model does not retain the originating
+        // symbol-table section, so provenance cannot be determined.
         symbol.source = SymbolSource::Unknown;
+
         symbol.confidence = source.name.empty()
             ? SymbolConfidence::Low
             : SymbolConfidence::High;
@@ -198,26 +221,17 @@ SymbolExtractor::extract(const ELFImage& image) const {
         symbol.size = source.size;
         symbol.section_index = source.section_index;
 
-        symbol.is_defined = source.section_index != 0;
-        symbol.is_imported = !symbol.is_defined;
-        symbol.is_exported =
-            symbol.is_defined &&
-            symbol.binding != SymbolBinding::Local;
-
-        if (symbol.is_imported && !options_.include_imports) {
-            continue;
-        }
-
-        if (symbol.is_exported && !options_.include_exports) {
-            continue;
-        }
+        symbol.is_defined = defined;
+        symbol.is_imported = imported;
+        symbol.is_exported = exported;
 
         result.push_back(std::move(symbol));
     }
 
-    if (options_.deduplicate_by_name_and_address) {
-        deduplicate(result);
-    }
+    sort_and_deduplicate(
+        result,
+        options_.deduplicate_by_name_and_address
+    );
 
     return result;
 }
@@ -227,31 +241,22 @@ SymbolExtractor::extract(const PEImage&) const {
     return std::unexpected(make_error(
         SymbolExtractionErrorCode::UnsupportedFormat,
         0,
-        "PE import/export extraction is not yet available. "
-        "The current PEImage interface does not expose parsed "
-        "import/export entries or the original binary data. "
-        "Extend PEParser and PEImage before enabling PE symbols."
+        "PE symbol extraction requires parsed import/export records. "
+        "The current PEImage interface does not expose those records. "
+        "PE support will be implemented after extending PEParser."
     ));
 }
 
 const char* to_string(SymbolKind kind) noexcept {
     switch (kind) {
-        case SymbolKind::Unknown:
-            return "unknown";
-        case SymbolKind::Function:
-            return "function";
-        case SymbolKind::Object:
-            return "object";
-        case SymbolKind::Import:
-            return "import";
-        case SymbolKind::Export:
-            return "export";
-        case SymbolKind::Section:
-            return "section";
-        case SymbolKind::File:
-            return "file";
-        case SymbolKind::Debug:
-            return "debug";
+        case SymbolKind::Unknown: return "unknown";
+        case SymbolKind::Function: return "function";
+        case SymbolKind::Object: return "object";
+        case SymbolKind::Import: return "import";
+        case SymbolKind::Export: return "export";
+        case SymbolKind::Section: return "section";
+        case SymbolKind::File: return "file";
+        case SymbolKind::Debug: return "debug";
     }
 
     return "unknown";
@@ -259,14 +264,10 @@ const char* to_string(SymbolKind kind) noexcept {
 
 const char* to_string(SymbolBinding binding) noexcept {
     switch (binding) {
-        case SymbolBinding::Unknown:
-            return "unknown";
-        case SymbolBinding::Local:
-            return "local";
-        case SymbolBinding::Global:
-            return "global";
-        case SymbolBinding::Weak:
-            return "weak";
+        case SymbolBinding::Unknown: return "unknown";
+        case SymbolBinding::Local: return "local";
+        case SymbolBinding::Global: return "global";
+        case SymbolBinding::Weak: return "weak";
     }
 
     return "unknown";
@@ -274,16 +275,11 @@ const char* to_string(SymbolBinding binding) noexcept {
 
 const char* to_string(SymbolVisibility visibility) noexcept {
     switch (visibility) {
-        case SymbolVisibility::Unknown:
-            return "unknown";
-        case SymbolVisibility::Default:
-            return "default";
-        case SymbolVisibility::Internal:
-            return "internal";
-        case SymbolVisibility::Hidden:
-            return "hidden";
-        case SymbolVisibility::Protected:
-            return "protected";
+        case SymbolVisibility::Unknown: return "unknown";
+        case SymbolVisibility::Default: return "default";
+        case SymbolVisibility::Internal: return "internal";
+        case SymbolVisibility::Hidden: return "hidden";
+        case SymbolVisibility::Protected: return "protected";
     }
 
     return "unknown";
@@ -291,8 +287,7 @@ const char* to_string(SymbolVisibility visibility) noexcept {
 
 const char* to_string(SymbolSource source) noexcept {
     switch (source) {
-        case SymbolSource::Unknown:
-            return "unknown";
+        case SymbolSource::Unknown: return "unknown";
         case SymbolSource::ELFStaticSymbolTable:
             return "elf-static-symbol-table";
         case SymbolSource::ELFDynamicSymbolTable:
@@ -310,15 +305,29 @@ const char* to_string(SymbolSource source) noexcept {
 
 const char* to_string(SymbolConfidence confidence) noexcept {
     switch (confidence) {
-        case SymbolConfidence::Low:
-            return "low";
-        case SymbolConfidence::Medium:
-            return "medium";
-        case SymbolConfidence::High:
-            return "high";
+        case SymbolConfidence::Low: return "low";
+        case SymbolConfidence::Medium: return "medium";
+        case SymbolConfidence::High: return "high";
     }
 
     return "low";
+}
+
+const char* to_string(SymbolExtractionErrorCode code) noexcept {
+    switch (code) {
+        case SymbolExtractionErrorCode::InvalidInput:
+            return "invalid-input";
+        case SymbolExtractionErrorCode::InvalidOptions:
+            return "invalid-options";
+        case SymbolExtractionErrorCode::UnsupportedFormat:
+            return "unsupported-format";
+        case SymbolExtractionErrorCode::MalformedSymbol:
+            return "malformed-symbol";
+        case SymbolExtractionErrorCode::ExtractionLimitExceeded:
+            return "extraction-limit-exceeded";
+    }
+
+    return "unknown";
 }
 
 } // namespace uncompile
