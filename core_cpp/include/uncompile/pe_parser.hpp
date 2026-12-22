@@ -1,8 +1,8 @@
 #pragma once
 
 #include "uncompile/binary_format.hpp"
-#include "uncompile/binary_reader.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -11,43 +11,39 @@
 
 namespace uncompile {
 
-/// Identifies PE parsing failures.
-enum class PEErrorCode {
+/// PE parser failure categories.
+enum class PEErrorCode : std::uint8_t {
+    EmptyInput,
     InvalidDOSSignature,
     InvalidPEOffset,
     InvalidPESignature,
     TruncatedHeader,
-    UnsupportedOptionalHeader,
     InvalidOptionalHeader,
+    UnsupportedOptionalHeader,
     InvalidSectionTable,
-    InvalidSectionRange,
     InvalidDataDirectory,
-    IntegerOverflow
+    InvalidRVA,
+    ArithmeticOverflow
 };
 
-/// Contains information about a PE parsing failure.
+/// Structured error returned by the PE parser.
 struct PEError {
     PEErrorCode code{PEErrorCode::TruncatedHeader};
 
-    std::uint64_t offset{0};
+    std::size_t offset{0};
 
     std::string message;
 };
 
-/// Represents the DOS header fields required for PE parsing.
+/// DOS header information.
 struct PEDOSHeader {
     std::uint16_t magic{0};
 
     std::uint32_t pe_header_offset{0};
-
-    [[nodiscard]]
-    bool valid() const noexcept {
-        return magic == 0x5A4D;
-    }
 };
 
-/// Represents the COFF file header.
-struct PECOFFHeader {
+/// COFF file header.
+struct PEFileHeader {
     std::uint16_t machine{0};
 
     std::uint16_t number_of_sections{0};
@@ -63,7 +59,7 @@ struct PECOFFHeader {
     std::uint16_t characteristics{0};
 };
 
-/// Represents a PE data directory entry.
+/// One PE data directory entry.
 struct PEDataDirectory {
     std::uint32_t virtual_address{0};
 
@@ -75,33 +71,13 @@ struct PEDataDirectory {
     }
 };
 
-/// Defines standard PE data directory indices.
-enum class PEDataDirectoryIndex : std::uint8_t {
-    Export = 0,
-    Import,
-    Resource,
-    Exception,
-    Security,
-    BaseRelocation,
-    Debug,
-    Architecture,
-    GlobalPointer,
-    TLS,
-    LoadConfiguration,
-    BoundImport,
-    IAT,
-    DelayImport,
-    CLRRuntime,
-    Reserved
-};
-
-/// Represents the PE optional header.
+/// PE32 and PE32+ optional header fields.
 struct PEOptionalHeader {
     std::uint16_t magic{0};
 
-    std::uint8_t major_linker_version{0};
+    std::uint8_t linker_major_version{0};
 
-    std::uint8_t minor_linker_version{0};
+    std::uint8_t linker_minor_version{0};
 
     std::uint32_t size_of_code{0};
 
@@ -119,19 +95,17 @@ struct PEOptionalHeader {
 
     std::uint32_t file_alignment{0};
 
-    std::uint16_t major_operating_system_version{0};
+    std::uint16_t operating_system_major_version{0};
 
-    std::uint16_t minor_operating_system_version{0};
+    std::uint16_t operating_system_minor_version{0};
 
-    std::uint16_t major_image_version{0};
+    std::uint16_t image_major_version{0};
 
-    std::uint16_t minor_image_version{0};
+    std::uint16_t image_minor_version{0};
 
-    std::uint16_t major_subsystem_version{0};
+    std::uint16_t subsystem_major_version{0};
 
-    std::uint16_t minor_subsystem_version{0};
-
-    std::uint32_t win32_version_value{0};
+    std::uint16_t subsystem_minor_version{0};
 
     std::uint32_t size_of_image{0};
 
@@ -160,8 +134,8 @@ struct PEOptionalHeader {
     std::vector<PEDataDirectory> data_directories;
 };
 
-/// Represents a PE section table entry.
-struct PESectionHeader {
+/// PE section table entry.
+struct PESection {
     std::string name;
 
     std::uint32_t virtual_size{0};
@@ -196,26 +170,21 @@ struct PESectionHeader {
     bool executable() const noexcept {
         return (characteristics & 0x20000000U) != 0;
     }
-
-    [[nodiscard]]
-    std::uint64_t mapped_size() const noexcept {
-        return virtual_size > raw_data_size
-            ? virtual_size
-            : raw_data_size;
-    }
 };
 
-/// Contains a complete parsed PE image.
+/// Complete parsed PE image.
 struct PEImage {
     PEDOSHeader dos_header{};
 
-    PECOFFHeader coff_header{};
+    PEFileHeader file_header{};
 
     PEOptionalHeader optional_header{};
 
-    std::vector<PESectionHeader> sections;
+    std::vector<PESection> sections;
 
     BinaryMetadata metadata{};
+
+    std::uint64_t pe_header_offset{0};
 
     [[nodiscard]]
     bool is_64_bit() const noexcept {
@@ -223,47 +192,56 @@ struct PEImage {
     }
 
     [[nodiscard]]
-    std::uint64_t entry_point() const noexcept {
-        return optional_header.address_of_entry_point;
-    }
+    bool has_import_directory() const noexcept;
 
     [[nodiscard]]
-    std::uint64_t image_base() const noexcept {
-        return optional_header.image_base;
-    }
+    bool has_export_directory() const noexcept;
+
+    [[nodiscard]]
+    bool has_resource_directory() const noexcept;
+
+    [[nodiscard]]
+    bool has_debug_directory() const noexcept;
 };
 
-/// Configures resource and validation limits for PE parsing.
+/// Configuration for bounded PE parsing.
 struct PEParserOptions {
-    std::uint16_t maximum_sections{96};
+    std::size_t maximum_sections{96};
 
-    std::uint32_t maximum_data_directories{16};
+    std::size_t maximum_data_directories{16};
 
     bool validate_section_ranges{true};
 
-    bool reject_overlapping_sections{false};
+    bool allow_truncated_debug_data{false};
 };
 
-/// Parses PE files without executing them.
+/// Parses PE32 and PE32+ binary images.
 class PEParser {
 public:
-    /// Constructs a parser with default validation options.
-    PEParser() = default;
+    explicit PEParser(
+        PEParserOptions options = {}
+    ) noexcept;
 
-    /// Constructs a parser with custom options.
-    explicit PEParser(PEParserOptions options) noexcept;
-
-    /// Parses a PE image from memory.
+    /// Parses an in-memory PE image.
     [[nodiscard]]
     std::expected<PEImage, PEError>
     parse(std::span<const std::byte> data) const;
 
-    /// Returns the configured parser options.
+    /// Converts an RVA to a file offset.
+    [[nodiscard]]
+    std::expected<std::uint64_t, PEError>
+    rva_to_offset(
+        const PEImage& image,
+        std::uint32_t rva,
+        std::size_t file_size
+    ) const noexcept;
+
+    /// Returns parser configuration.
     [[nodiscard]]
     const PEParserOptions& options() const noexcept;
 
 private:
-    PEParserOptions options_{};
+    PEParserOptions options_;
 };
 
 } // namespace uncompile
