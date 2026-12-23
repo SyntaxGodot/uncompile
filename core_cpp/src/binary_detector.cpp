@@ -8,7 +8,6 @@
 namespace uncompile {
 namespace {
 
-[[nodiscard]]
 std::uint8_t byte_at(
     std::span<const std::byte> data,
     std::size_t offset
@@ -16,7 +15,6 @@ std::uint8_t byte_at(
     return std::to_integer<std::uint8_t>(data[offset]);
 }
 
-[[nodiscard]]
 bool matches(
     std::span<const std::byte> data,
     std::size_t offset,
@@ -27,10 +25,8 @@ bool matches(
         return false;
     }
 
-    for (std::size_t index = 0;
-         index < signature.size();
-         ++index) {
-        if (byte_at(data, offset + index) != signature[index]) {
+    for (std::size_t i = 0; i < signature.size(); ++i) {
+        if (byte_at(data, offset + i) != signature[i]) {
             return false;
         }
     }
@@ -38,51 +34,56 @@ bool matches(
     return true;
 }
 
-[[nodiscard]]
-std::uint16_t read_u16_le(
-    std::span<const std::byte> data,
-    std::size_t offset
-) noexcept {
-    return static_cast<std::uint16_t>(
-        byte_at(data, offset)
-        | (static_cast<std::uint16_t>(
-            byte_at(data, offset + 1U)
-        ) << 8U)
-    );
-}
-
-[[nodiscard]]
 std::uint32_t read_u32_le(
     std::span<const std::byte> data,
     std::size_t offset
 ) noexcept {
-    return static_cast<std::uint32_t>(
-        byte_at(data, offset)
-        | (static_cast<std::uint32_t>(
-            byte_at(data, offset + 1U)
-        ) << 8U)
-        | (static_cast<std::uint32_t>(
-            byte_at(data, offset + 2U)
-        ) << 16U)
-        | (static_cast<std::uint32_t>(
-            byte_at(data, offset + 3U)
-        ) << 24U)
-    );
+    return static_cast<std::uint32_t>(byte_at(data, offset))
+        | (static_cast<std::uint32_t>(byte_at(data, offset + 1)) << 8U)
+        | (static_cast<std::uint32_t>(byte_at(data, offset + 2)) << 16U)
+        | (static_cast<std::uint32_t>(byte_at(data, offset + 3)) << 24U);
 }
 
-[[nodiscard]]
 FormatDetection result(
     BinaryFormat format,
     DetectionConfidence confidence,
     DetectionMethod method,
-    std::string description
+    const char* description
 ) {
     return FormatDetection{
         format,
         confidence,
         method,
-        std::move(description)
+        description
     };
+}
+
+bool contains_ascii(
+    std::span<const std::byte> data,
+    std::string_view needle
+) noexcept {
+    if (needle.empty() || needle.size() > data.size()) {
+        return false;
+    }
+
+    for (std::size_t i = 0; i <= data.size() - needle.size(); ++i) {
+        bool found = true;
+
+        for (std::size_t j = 0; j < needle.size(); ++j) {
+            if (byte_at(data, i + j) !=
+                static_cast<std::uint8_t>(
+                    static_cast<unsigned char>(needle[j]))) {
+                found = false;
+                break;
+            }
+        }
+
+        if (found) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -104,10 +105,11 @@ BinaryDetector::detect(
     if (data.empty()) {
         return std::unexpected(BinaryDetectionError{
             BinaryDetectionErrorCode::EmptyInput,
-            "Cannot detect the format of empty input"
+            "Cannot detect the format of an empty input"
         });
     }
 
+    // Check strong, unambiguous signatures first.
     const auto pe = detect_pe(data);
     if (pe.detected()) {
         return pe;
@@ -139,12 +141,7 @@ BinaryDetector::detect(
         }
     }
 
-    return result(
-        BinaryFormat::Unknown,
-        DetectionConfidence::None,
-        DetectionMethod::None,
-        "No supported binary format signature was recognized"
-    );
+    return FormatDetection{};
 }
 
 std::expected<FormatDetection, BinaryDetectionError>
@@ -157,11 +154,8 @@ BinaryDetector::detect_format(
 FormatDetection BinaryDetector::detect_pe(
     std::span<const std::byte> data
 ) const noexcept {
-    constexpr std::array<std::uint8_t, 2> mz{
-        0x4D, 0x5A
-    };
-
-    constexpr std::array<std::uint8_t, 4> pe_signature{
+    constexpr std::array<std::uint8_t, 2> mz{0x4D, 0x5A};
+    constexpr std::array<std::uint8_t, 4> signature{
         0x50, 0x45, 0x00, 0x00
     };
 
@@ -169,30 +163,28 @@ FormatDetection BinaryDetector::detect_pe(
         return {};
     }
 
-    if (data.size() < 0x40U) {
+    if (data.size() < 0x40) {
         return result(
-            BinaryFormat::PortableExecutable,
+            BinaryFormat::Unknown,
             DetectionConfidence::Low,
             DetectionMethod::MagicBytes,
             "MZ signature found, but DOS header is incomplete"
         );
     }
 
-    const std::uint32_t pe_offset = read_u32_le(data, 0x3CU);
-
-    constexpr std::size_t minimum_pe_header_size = 24U;
+    const std::uint32_t pe_offset = read_u32_le(data, 0x3C);
 
     if (pe_offset > data.size() ||
-        minimum_pe_header_size > data.size() - pe_offset) {
+        data.size() - pe_offset < signature.size()) {
         return result(
-            BinaryFormat::PortableExecutable,
+            BinaryFormat::Unknown,
             DetectionConfidence::Low,
             DetectionMethod::MagicBytes,
             "MZ signature found, but PE header offset is invalid"
         );
     }
 
-    if (!matches(data, pe_offset, pe_signature)) {
+    if (!matches(data, pe_offset, signature)) {
         return {};
     }
 
@@ -200,7 +192,7 @@ FormatDetection BinaryDetector::detect_pe(
         BinaryFormat::PortableExecutable,
         DetectionConfidence::High,
         DetectionMethod::HeaderValidation,
-        "DOS and PE signatures found with a bounded header offset"
+        "PE signature and DOS header offset validated"
     );
 }
 
@@ -215,24 +207,24 @@ FormatDetection BinaryDetector::detect_elf(
         return {};
     }
 
-    if (data.size() < 16U) {
+    if (data.size() < 16) {
         return result(
-            BinaryFormat::ELF,
+            BinaryFormat::Unknown,
             DetectionConfidence::Low,
             DetectionMethod::MagicBytes,
-            "ELF magic found, but identification header is incomplete"
+            "ELF identification header is incomplete"
         );
     }
 
-    const std::uint8_t class_value = byte_at(data, 4U);
-    const std::uint8_t data_value = byte_at(data, 5U);
-    const std::uint8_t version = byte_at(data, 6U);
+    const std::uint8_t elf_class = byte_at(data, 4);
+    const std::uint8_t encoding = byte_at(data, 5);
+    const std::uint8_t version = byte_at(data, 6);
 
-    if ((class_value != 1U && class_value != 2U) ||
-        (data_value != 1U && data_value != 2U) ||
-        version != 1U) {
+    if ((elf_class != 1 && elf_class != 2) ||
+        (encoding != 1 && encoding != 2) ||
+        version != 1) {
         return result(
-            BinaryFormat::ELF,
+            BinaryFormat::Unknown,
             DetectionConfidence::Low,
             DetectionMethod::MagicBytes,
             "ELF magic found, but identification fields are invalid"
@@ -240,14 +232,14 @@ FormatDetection BinaryDetector::detect_elf(
     }
 
     const std::size_t header_size =
-        class_value == 1U ? 52U : 64U;
+        elf_class == 1 ? 52U : 64U;
 
     if (data.size() < header_size) {
         return result(
-            BinaryFormat::ELF,
-            DetectionConfidence::Medium,
-            DetectionMethod::HeaderValidation,
-            "ELF identification is valid, but the main header is truncated"
+            BinaryFormat::Unknown,
+            DetectionConfidence::Low,
+            DetectionMethod::MagicBytes,
+            "ELF identification is valid, but the ELF header is truncated"
         );
     }
 
@@ -255,35 +247,51 @@ FormatDetection BinaryDetector::detect_elf(
         BinaryFormat::ELF,
         DetectionConfidence::High,
         DetectionMethod::HeaderValidation,
-        "Valid ELF identification and complete main header found"
+        "ELF identification and header size validated"
     );
 }
 
 FormatDetection BinaryDetector::detect_macho(
     std::span<const std::byte> data
 ) const noexcept {
-    if (data.size() < 4U) {
+    if (data.size() < 4) {
         return {};
     }
 
-    constexpr std::array<std::array<std::uint8_t, 4>, 6> signatures{{
+    constexpr std::array<std::array<std::uint8_t, 4>, 4> magics{{
         {{0xFE, 0xED, 0xFA, 0xCE}},
         {{0xCE, 0xFA, 0xED, 0xFE}},
         {{0xFE, 0xED, 0xFA, 0xCF}},
-        {{0xCF, 0xFA, 0xED, 0xFE}},
-        {{0xCA, 0xFE, 0xBA, 0xBE}},
-        {{0xBE, 0xBA, 0xFE, 0xCA}}
+        {{0xCF, 0xFA, 0xED, 0xFE}}
     }};
 
-    for (const auto& signature : signatures) {
-        if (matches(data, 0, signature)) {
+    for (const auto& magic : magics) {
+        if (matches(data, 0, magic)) {
             return result(
                 BinaryFormat::MachO,
-                DetectionConfidence::Medium,
+                DetectionConfidence::High,
                 DetectionMethod::MagicBytes,
-                "Recognized Mach-O or universal binary magic"
+                "Mach-O executable magic recognized"
             );
         }
+    }
+
+    // Universal/fat Mach-O containers.
+    constexpr std::array<std::uint8_t, 4> fat_be{
+        0xCA, 0xFE, 0xBA, 0xBE
+    };
+
+    constexpr std::array<std::uint8_t, 4> fat_le{
+        0xBE, 0xBA, 0xFE, 0xCA
+    };
+
+    if (matches(data, 0, fat_be) || matches(data, 0, fat_le)) {
+        return result(
+            BinaryFormat::MachO,
+            DetectionConfidence::Medium,
+            DetectionMethod::MagicBytes,
+            "Universal Mach-O container signature recognized"
+        );
     }
 
     return {};
@@ -292,195 +300,87 @@ FormatDetection BinaryDetector::detect_macho(
 FormatDetection BinaryDetector::detect_wasm(
     std::span<const std::byte> data
 ) const noexcept {
-    constexpr std::array<std::uint8_t, 8> signature{
-        0x00, 0x61, 0x73, 0x6D,
-        0x01, 0x00, 0x00, 0x00
+    constexpr std::array<std::uint8_t, 4> signature{
+        0x00, 0x61, 0x73, 0x6D
     };
 
     if (!matches(data, 0, signature)) {
         return {};
     }
 
+    if (data.size() < 8) {
+        return result(
+            BinaryFormat::Unknown,
+            DetectionConfidence::Low,
+            DetectionMethod::MagicBytes,
+            "WebAssembly magic found, but version is truncated"
+        );
+    }
+
+    // WebAssembly version 1 is encoded as 01 00 00 00.
+    constexpr std::array<std::uint8_t, 4> version{
+        0x01, 0x00, 0x00, 0x00
+    };
+
+    if (!matches(data, 4, version)) {
+        return result(
+            BinaryFormat::Unknown,
+            DetectionConfidence::Low,
+            DetectionMethod::MagicBytes,
+            "WebAssembly magic found with unsupported version"
+        );
+    }
+
     return result(
         BinaryFormat::WebAssembly,
         DetectionConfidence::Certain,
         DetectionMethod::HeaderValidation,
-        "WebAssembly magic and version 1 header found"
+        "WebAssembly version 1 header validated"
     );
 }
 
 FormatDetection BinaryDetector::detect_apk(
     std::span<const std::byte> data
 ) const noexcept {
-    // APK is a ZIP-based package. Look for a bounded ZIP
-    // end-of-central-directory record and Android-specific
-    // entries in its central directory.
-    constexpr std::array<std::uint8_t, 4> eocd_signature{
-        0x50, 0x4B, 0x05, 0x06
-    };
-
-    constexpr std::array<std::uint8_t, 4> central_signature{
-        0x50, 0x4B, 0x01, 0x02
-    };
-
-    constexpr std::array<std::uint8_t, 4> local_signature{
+    // APK is a ZIP-based package. Look for a ZIP local-file
+    // header or end-of-central-directory record.
+    constexpr std::array<std::uint8_t, 4> local_header{
         0x50, 0x4B, 0x03, 0x04
     };
 
-    if (data.size() < 22U || !matches(data, 0, local_signature)) {
+    constexpr std::array<std::uint8_t, 4> empty_archive{
+        0x50, 0x4B, 0x05, 0x06
+    };
+
+    if (!matches(data, 0, local_header) &&
+        !matches(data, 0, empty_archive)) {
         return {};
     }
 
-    const std::size_t scan_limit =
+    const std::size_t scan_size =
         std::min(data.size(), options_.maximum_scan_size);
 
-    // The ZIP EOCD record can be followed by a comment of
-    // at most 65535 bytes. Search backwards in that bounded
-    // trailing region.
-    const std::size_t search_start =
-        data.size() > 65557U ? data.size() - 65557U : 0U;
+    const auto scanned = data.first(scan_size);
 
-    std::size_t eocd_offset = data.size();
-    bool found_eocd = false;
+    const bool has_manifest =
+        contains_ascii(scanned, "AndroidManifest.xml");
 
-    for (std::size_t offset = data.size() - 22U + 1U;
-         offset-- > search_start;) {
-        if (matches(data, offset, eocd_signature)) {
-            if (offset + 22U <= data.size()) {
-                const std::uint16_t comment_length =
-                    read_u16_le(data, offset + 20U);
+    const bool has_dex =
+        contains_ascii(scanned, "classes.dex");
 
-                if (comment_length <= data.size() - offset - 22U) {
-                    eocd_offset = offset;
-                    found_eocd = true;
-                    break;
-                }
-            }
-        }
-    }
+    const bool has_resources =
+        contains_ascii(scanned, "resources.arsc");
 
-    if (!found_eocd) {
-        return {};
-    }
-
-    const std::uint16_t entries =
-        read_u16_le(data, eocd_offset + 10U);
-
-    const std::uint32_t central_size =
-        read_u32_le(data, eocd_offset + 12U);
-
-    const std::uint32_t central_offset =
-        read_u32_le(data, eocd_offset + 16U);
-
-    if (entries == 0xFFFFU ||
-        central_size == 0xFFFFFFFFU ||
-        central_offset == 0xFFFFFFFFU) {
+    if (has_manifest && (has_dex || has_resources)) {
         return result(
             BinaryFormat::APK,
-            DetectionConfidence::Low,
-            DetectionMethod::MagicBytes,
-            "ZIP64 package detected; APK classification requires ZIP64 parsing"
-        );
-    }
-
-    if (central_offset > data.size() ||
-        central_size > data.size() - central_offset ||
-        central_offset + central_size > eocd_offset) {
-        return {};
-    }
-
-    const std::size_t central_begin = central_offset;
-    const std::size_t central_end =
-        std::min(
-            data.size(),
-            central_begin + static_cast<std::size_t>(central_size)
-        );
-
-    const std::size_t bounded_end =
-        std::min(central_end, scan_limit);
-
-    bool manifest_found = false;
-    bool dex_found = false;
-    bool resource_table_found = false;
-
-    std::size_t cursor = central_begin;
-
-    for (std::uint16_t entry = 0;
-         entry < entries && cursor < bounded_end;
-         ++entry) {
-        if (!matches(data, cursor, central_signature)) {
-            break;
-        }
-
-        constexpr std::size_t fixed_record_size = 46U;
-
-        if (fixed_record_size > bounded_end - cursor) {
-            break;
-        }
-
-        const std::uint16_t name_length =
-            read_u16_le(data, cursor + 28U);
-
-        const std::uint16_t extra_length =
-            read_u16_le(data, cursor + 30U);
-
-        const std::uint16_t comment_length =
-            read_u16_le(data, cursor + 32U);
-
-        const std::size_t variable_size =
-            static_cast<std::size_t>(name_length)
-            + static_cast<std::size_t>(extra_length)
-            + static_cast<std::size_t>(comment_length);
-
-        if (variable_size > bounded_end - cursor - fixed_record_size) {
-            break;
-        }
-
-        const std::size_t name_offset = cursor + fixed_record_size;
-
-        std::string name;
-        name.reserve(name_length);
-
-        for (std::size_t index = 0;
-             index < name_length;
-             ++index) {
-            name.push_back(
-                static_cast<char>(byte_at(data, name_offset + index))
-            );
-        }
-
-        if (name == "AndroidManifest.xml") {
-            manifest_found = true;
-        } else if (name == "classes.dex" ||
-                   name.starts_with("classes") &&
-                   name.ends_with(".dex")) {
-            dex_found = true;
-        } else if (name == "resources.arsc") {
-            resource_table_found = true;
-        }
-
-        cursor += fixed_record_size + variable_size;
-    }
-
-    if (!manifest_found) {
-        return {};
-    }
-
-    if (dex_found || resource_table_found) {
-        return result(
-            BinaryFormat::APK,
-            DetectionConfidence::High,
+            DetectionConfidence::Medium,
             DetectionMethod::StructuralValidation,
-            "ZIP package contains Android manifest and Android application entries"
+            "ZIP package contains Android-specific entry markers"
         );
     }
 
-    return result(
-        BinaryFormat::APK,
-        DetectionConfidence::Medium,
-        DetectionMethod::StructuralValidation,
-        "ZIP package contains AndroidManifest.xml"
-    );
+    return {};
 }
 
 } // namespace uncompile
