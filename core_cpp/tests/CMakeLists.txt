@@ -70,3 +70,10 @@ uncompile_add_test(uncompile_pe_resource_filter_tests
     LIBRARIES
         uncompile_core
 )
+
+uncompile_add_test(uncompile_pe_resource_report_tests
+    SOURCES
+        pe_resource_report_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
