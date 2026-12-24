@@ -56,3 +56,10 @@ uncompile_add_test(uncompile_pe_resource_json_tests
     LIBRARIES
         uncompile_core
 )
+
+uncompile_add_test(uncompile_pe_resource_statistics_tests
+    SOURCES
+        pe_resource_statistics_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
