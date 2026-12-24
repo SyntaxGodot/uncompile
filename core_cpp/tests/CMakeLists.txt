@@ -77,3 +77,10 @@ uncompile_add_test(uncompile_pe_resource_report_tests
     LIBRARIES
         uncompile_core
 )
+
+uncompile_add_test(uncompile_pe_resource_validator_tests
+    SOURCES
+        pe_resource_validator_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
