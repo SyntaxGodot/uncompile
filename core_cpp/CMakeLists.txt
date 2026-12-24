@@ -83,27 +83,7 @@ install(DIRECTORY include/
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
 
-# Optional PE resource pipeline tests.
-include(CTest)
-
+# Native test suite.
 if(BUILD_TESTING)
-    find_package(GTest QUIET)
-
-    if(GTest_FOUND)
-        add_executable(uncompile_pe_resource_pipeline_tests
-            tests/pe_resource_pipeline_tests.cpp
-        )
-
-        target_link_libraries(uncompile_pe_resource_pipeline_tests
-            PRIVATE
-                uncompile_core
-                GTest::gtest_main
-        )
-
-        include(GoogleTest)
-        gtest_discover_tests(uncompile_pe_resource_pipeline_tests)
-    else()
-        message(STATUS
-            "GoogleTest not found; PE resource pipeline tests are disabled.")
-    endif()
+    add_subdirectory(tests)
 endif()
