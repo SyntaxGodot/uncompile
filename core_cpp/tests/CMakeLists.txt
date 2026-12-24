@@ -1,0 +1,44 @@
+include(CTest)
+
+if(NOT BUILD_TESTING)
+    return()
+endif()
+
+find_package(GTest QUIET)
+
+if(NOT GTest_FOUND)
+    message(STATUS "GoogleTest unavailable; native tests are skipped.")
+    return()
+endif()
+
+function(uncompile_add_test target)
+    cmake_parse_arguments(
+        TEST
+        ""
+        ""
+        "SOURCES;LIBRARIES"
+        ${ARGN}
+    )
+
+    if(NOT TEST_SOURCES)
+        message(FATAL_ERROR "No test sources provided for ${target}")
+    endif()
+
+    add_executable(${target} ${TEST_SOURCES})
+
+    target_link_libraries(${target}
+        PRIVATE
+            GTest::gtest_main
+            ${TEST_LIBRARIES}
+    )
+
+    include(GoogleTest)
+    gtest_discover_tests(${target})
+endfunction()
+
+uncompile_add_test(uncompile_pe_resource_pipeline_tests
+    SOURCES
+        pe_resource_pipeline_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
