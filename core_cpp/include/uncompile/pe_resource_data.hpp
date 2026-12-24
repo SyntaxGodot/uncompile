@@ -51,4 +51,8 @@ struct PEResourceDataValidationOptions {
     bool allow_empty_payloads{true};
 };
 
+
+[[nodiscard]] bool validate_resource_data(
+    const PEResourceData& data) noexcept;
+
 } // namespace uncompile
