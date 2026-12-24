@@ -49,3 +49,10 @@ uncompile_add_test(uncompile_pe_rva_mapper_tests
     LIBRARIES
         uncompile_core
 )
+
+uncompile_add_test(uncompile_pe_resource_json_tests
+    SOURCES
+        pe_resource_json_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
