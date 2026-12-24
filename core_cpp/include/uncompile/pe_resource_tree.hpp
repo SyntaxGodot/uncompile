@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 #include "uncompile/pe_resource_data.hpp"
 
 #include <cstdint>
@@ -75,5 +77,13 @@ struct PEResourceTree {
         return count;
     }
 };
+
+
+// Resource-tree utility declarations.
+[[nodiscard]] std::string make_resource_path(
+    const PEResourceTree& tree,
+    std::size_t type_index,
+    std::size_t name_index,
+    std::size_t language_index);
 
 } // namespace uncompile
