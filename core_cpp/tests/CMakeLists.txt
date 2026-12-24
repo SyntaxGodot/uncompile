@@ -91,3 +91,10 @@ uncompile_add_test(uncompile_pe_resource_extractor_tests
     LIBRARIES
         uncompile_core
 )
+
+uncompile_add_test(uncompile_pe_resource_reader_tests
+    SOURCES
+        pe_resource_reader_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
