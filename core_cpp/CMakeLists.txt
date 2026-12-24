@@ -5,6 +5,14 @@ add_library(uncompile_core STATIC
     src/elf_parser.cpp
     src/string_extractor.cpp
     src/symbol_extractor.cpp
+
+    # PE resource analysis pipeline
+    src/pe_resource_validator.cpp
+    src/pe_resource_report.cpp
+    src/pe_resource_json.cpp
+    src/pe_resource_statistics.cpp
+    src/pe_resource_filter.cpp
+    src/pe_resource_pipeline.cpp
 )
 
 target_compile_features(uncompile_core PUBLIC cxx_std_23)
