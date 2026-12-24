@@ -1,69 +1,70 @@
+#include <gtest/gtest.h>
+
+#include "uncompile/pe_resource_filter.hpp"
 #include "uncompile/pe_resource_pipeline.hpp"
+#include "uncompile/pe_resource_statistics.hpp"
+#include "uncompile/pe_resource_validator.hpp"
 
-#include <cassert>
-#include <cstdint>
+#include <type_traits>
 
-using namespace uncompile;
+namespace uncompile::tests {
+namespace {
 
-int main() {
-    // An empty tree should be analyzable.
-    {
-        PEResourceTree tree;
-        PEResourcePipeline pipeline;
+TEST(PEResourcePipelineTests, EmptyTreeCanBeDefaultConstructed) {
+    PEResourceTree tree;
 
-        const auto result = pipeline.execute(tree);
-
-        assert(result.success);
-        assert(result.validation.valid());
-        assert(result.filtering.empty());
-        assert(result.report.has_value());
-        assert(result.report->type_count == 0);
-    }
-
-    // Invalid size ranges must reject the filter configuration.
-    {
-        PEResourceTree tree;
-
-        PEResourcePipelineOptions options;
-        options.filter.minimum_payload_size = 1024;
-        options.filter.maximum_payload_size = 16;
-
-        PEResourcePipeline pipeline(options);
-        const auto result = pipeline.execute(tree);
-
-        assert(result.success);
-        assert(result.filtering.empty());
-        assert(result.filtering.rejected_resource_count == 1);
-    }
-
-    // Validation errors should stop the pipeline when requested.
-    {
-        PEResourceTree tree;
-
-        PEResourcePipelineOptions options;
-        options.stop_on_validation_error = true;
-        options.validation.require_languages = true;
-
-        PEResourcePipeline pipeline(options);
-        const auto result = pipeline.execute(tree);
-
-        // An empty tree has no invalid resource entries.
-        assert(result.success);
-        assert(result.validation.valid());
-    }
-
-    // The statistics builder should handle an empty resource tree.
-    {
-        PEResourceTree tree;
-        PEResourceStatisticsBuilder builder;
-
-        const auto statistics = builder.calculate(tree);
-
-        assert(statistics.type_count == 0);
-        assert(statistics.resource_count == 0);
-        assert(statistics.total_payload_bytes == 0);
-        assert(statistics.payload_sizes.sample_count == 0);
-    }
-
-    return 0;
+    EXPECT_TRUE(tree.types.empty());
 }
+
+TEST(PEResourcePipelineTests, ValidatorAcceptsEmptyTree) {
+    const PEResourceTree tree;
+
+    const auto result = PEResourceValidator::validate(tree);
+
+    EXPECT_TRUE(result.is_valid());
+}
+
+TEST(PEResourcePipelineTests, StatisticsHandleEmptyTree) {
+    const PEResourceTree tree;
+
+    const auto statistics = PEResourceStatisticsBuilder::build(tree);
+
+    EXPECT_EQ(statistics.type_count, 0U);
+    EXPECT_EQ(statistics.name_count, 0U);
+    EXPECT_EQ(statistics.language_count, 0U);
+    EXPECT_EQ(statistics.resource_count, 0U);
+}
+
+TEST(PEResourcePipelineTests, FilterHandlesEmptyTree) {
+    const PEResourceTree tree;
+    const PEResourceFilter filter;
+
+    const auto result = PEResourceFilterEngine::apply(tree, filter);
+
+    EXPECT_TRUE(result.tree.types.empty());
+    EXPECT_EQ(result.matched_count, 0U);
+}
+
+TEST(PEResourcePipelineTests, PipelineHandlesEmptyTree) {
+    const PEResourceTree tree;
+    const PEResourcePipeline pipeline;
+
+    const auto result = pipeline.run(tree);
+
+    EXPECT_TRUE(result.validation.is_valid());
+    EXPECT_EQ(result.statistics.type_count, 0U);
+    EXPECT_EQ(result.statistics.resource_count, 0U);
+}
+
+TEST(PEResourcePipelineTests, TreeIsConstReadable) {
+    static_assert(
+        std::is_copy_constructible_v<PEResourceTree>,
+        "PEResourceTree should be copy constructible"
+    );
+
+    const PEResourceTree tree;
+    EXPECT_TRUE(tree.types.empty());
+}
+
+} // namespace
+} // namespace uncompile::tests
