@@ -1,253 +1,254 @@
 #pragma once
 
-#include "uncompile/binary_format.hpp"
-#include "uncompile/binary_reader.hpp"
+#include "uncompile/binary_image.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <span>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace uncompile {
 
-/// Identifies PE parser failures.
-enum class PEErrorCode {
-    InvalidDOSHeader,
-    InvalidPESignature,
-    InvalidCOFFHeader,
-    InvalidOptionalHeader,
-    UnsupportedOptionalHeader,
-    InvalidSectionTable,
-    InvalidDataDirectory,
-    InvalidOffset,
-    OutOfBounds,
-    ResourceLimitExceeded
+/// PE optional-header format.
+enum class PEOptionalHeaderKind : std::uint8_t {
+    PE32,
+    PE32Plus
 };
 
-/// Describes an error encountered during PE parsing.
-struct PEError {
-    PEErrorCode code{PEErrorCode::InvalidDOSHeader};
-
-    std::uint64_t offset{0};
-
-    std::string message;
+/// PE subsystem identifiers.
+enum class PESubsystem : std::uint16_t {
+    Unknown = 0,
+    Native = 1,
+    WindowsGUI = 2,
+    WindowsConsole = 3,
+    OS2Console = 5,
+    POSIXConsole = 7,
+    WindowsCEGUI = 9,
+    EFIApplication = 10,
+    EFIBootServiceDriver = 11,
+    EFIRuntimeDriver = 12,
+    EFIROM = 13,
+    Xbox = 14,
+    WindowsBootApplication = 16
 };
 
-/// Configures resource limits for PE parsing.
-struct PEParserOptions {
-    std::uint32_t maximum_sections{96};
-
-    std::uint32_t maximum_data_directories{32};
-
-    std::uint64_t maximum_image_size{
-        1024ULL * 1024ULL * 1024ULL
-    };
-
-    bool validate_section_ranges{true};
-
-    bool parse_data_directories{true};
-};
-
-/// Represents the DOS header fields needed by the PE parser.
-struct PEDOSHeader {
-    std::uint16_t magic{0};
-
-    std::uint32_t pe_header_offset{0};
-
-    [[nodiscard]]
-    bool valid() const noexcept {
-        return magic == 0x5A4D;
-    }
-};
-
-/// Represents the COFF file header.
-struct PECOFFHeader {
+/// COFF file-header characteristics.
+struct PECoffHeader {
     std::uint16_t machine{0};
-
     std::uint16_t number_of_sections{0};
-
     std::uint32_t timestamp{0};
-
-    std::uint32_t symbol_table_offset{0};
-
+    std::uint32_t symbol_table_pointer{0};
     std::uint32_t number_of_symbols{0};
-
     std::uint16_t optional_header_size{0};
-
     std::uint16_t characteristics{0};
 };
 
-/// Represents one PE data directory.
+/// DOS executable header information.
+struct PEDosHeader {
+    std::uint16_t magic{0};
+    std::uint32_t pe_header_offset{0};
+};
+
+/// Describes a PE data directory.
 struct PEDataDirectory {
     std::uint32_t virtual_address{0};
-
     std::uint32_t size{0};
 
     [[nodiscard]]
     bool present() const noexcept {
-        return virtual_address != 0 && size != 0;
+        return virtual_address != 0U && size != 0U;
     }
 };
 
-/// Represents the standard fields of a PE optional header.
+/// Standardized PE data-directory indexes.
+enum class PEDataDirectoryIndex : std::size_t {
+    Export = 0,
+    Import,
+    Resource,
+    Exception,
+    Certificate,
+    BaseRelocation,
+    Debug,
+    Architecture,
+    GlobalPointer,
+    TLS,
+    LoadConfiguration,
+    BoundImport,
+    IAT,
+    DelayImport,
+    CLRRuntime,
+    Reserved
+};
+
+/// PE optional-header metadata shared by PE32 and PE32+.
 struct PEOptionalHeader {
+    PEOptionalHeaderKind kind{PEOptionalHeaderKind::PE32};
+
     std::uint16_t magic{0};
 
     std::uint8_t linker_major_version{0};
-
     std::uint8_t linker_minor_version{0};
 
     std::uint32_t size_of_code{0};
-
     std::uint32_t size_of_initialized_data{0};
-
     std::uint32_t size_of_uninitialized_data{0};
 
-    std::uint32_t address_of_entry_point{0};
-
-    std::uint32_t base_of_code{0};
+    std::uint64_t entry_point{0};
+    std::uint64_t base_of_code{0};
+    std::uint64_t base_of_data{0};
 
     std::uint64_t image_base{0};
 
     std::uint32_t section_alignment{0};
-
     std::uint32_t file_alignment{0};
 
-    std::uint16_t operating_system_major_version{0};
+    std::uint16_t operating_system_major{0};
+    std::uint16_t operating_system_minor{0};
 
-    std::uint16_t operating_system_minor_version{0};
+    std::uint16_t image_version_major{0};
+    std::uint16_t image_version_minor{0};
 
-    std::uint16_t image_major_version{0};
-
-    std::uint16_t image_minor_version{0};
-
-    std::uint16_t subsystem_major_version{0};
-
-    std::uint16_t subsystem_minor_version{0};
+    std::uint16_t subsystem_major{0};
+    std::uint16_t subsystem_minor{0};
 
     std::uint32_t win32_version_value{0};
 
     std::uint32_t size_of_image{0};
-
     std::uint32_t size_of_headers{0};
-
     std::uint32_t checksum{0};
 
-    std::uint16_t subsystem{0};
+    PESubsystem subsystem{PESubsystem::Unknown};
 
     std::uint16_t dll_characteristics{0};
 
-    std::uint64_t size_of_stack_reserve{0};
+    std::uint64_t stack_reserve_size{0};
+    std::uint64_t stack_commit_size{0};
 
-    std::uint64_t size_of_stack_commit{0};
-
-    std::uint64_t size_of_heap_reserve{0};
-
-    std::uint64_t size_of_heap_commit{0};
+    std::uint64_t heap_reserve_size{0};
+    std::uint64_t heap_commit_size{0};
 
     std::uint32_t loader_flags{0};
-
     std::uint32_t number_of_rva_and_sizes{0};
 
     std::vector<PEDataDirectory> data_directories;
-
-    [[nodiscard]]
-    bool is_pe32_plus() const noexcept {
-        return magic == 0x20B;
-    }
-
-    [[nodiscard]]
-    bool is_pe32() const noexcept {
-        return magic == 0x10B;
-    }
 };
 
-/// Represents a PE section header.
-struct PESectionHeader {
+/// Describes a PE section.
+struct PESection {
     std::string name;
 
     std::uint32_t virtual_size{0};
-
     std::uint32_t virtual_address{0};
 
-    std::uint32_t size_of_raw_data{0};
+    std::uint32_t raw_data_size{0};
+    std::uint32_t raw_data_pointer{0};
 
-    std::uint32_t pointer_to_raw_data{0};
-
-    std::uint32_t pointer_to_relocations{0};
-
-    std::uint32_t pointer_to_line_numbers{0};
+    std::uint32_t relocation_pointer{0};
+    std::uint32_t line_number_pointer{0};
 
     std::uint16_t number_of_relocations{0};
-
     std::uint16_t number_of_line_numbers{0};
 
     std::uint32_t characteristics{0};
 
     [[nodiscard]]
-    bool readable() const noexcept {
-        return (characteristics & 0x40000000U) != 0;
-    }
+    bool readable() const noexcept;
 
     [[nodiscard]]
-    bool writable() const noexcept {
-        return (characteristics & 0x80000000U) != 0;
-    }
+    bool writable() const noexcept;
 
     [[nodiscard]]
-    bool executable() const noexcept {
-        return (characteristics & 0x20000000U) != 0;
-    }
+    bool executable() const noexcept;
+
+    [[nodiscard]]
+    std::uint64_t mapped_size() const noexcept;
 };
 
-/// Contains all parsed PE structures.
+/// Complete parsed PE structure.
 struct PEImage {
-    PEDOSHeader dos_header{};
+    PEDosHeader dos_header{};
 
-    PECOFFHeader coff_header{};
+    PECoffHeader coff_header{};
 
     PEOptionalHeader optional_header{};
 
-    std::vector<PESectionHeader> sections;
+    std::vector<PESection> sections;
 
     BinaryMetadata metadata{};
 
     [[nodiscard]]
-    bool is_64_bit() const noexcept {
-        return optional_header.is_pe32_plus();
-    }
+    std::optional<std::uint64_t> rva_to_file_offset(
+        std::uint32_t rva
+    ) const noexcept;
 
     [[nodiscard]]
-    bool is_dll() const noexcept {
-        return (coff_header.characteristics & 0x2000U) != 0;
-    }
+    const PESection* section_by_name(
+        const std::string& name
+    ) const noexcept;
 
     [[nodiscard]]
-    bool is_executable_image() const noexcept {
-        return (coff_header.characteristics & 0x0002U) != 0;
-    }
+    const PESection* section_by_rva(
+        std::uint32_t rva
+    ) const noexcept;
 };
 
-/// Parses Windows Portable Executable files.
+/// Identifies PE parser errors.
+enum class PEParserErrorCode {
+    EmptyInput,
+    InvalidDosSignature,
+    InvalidPEOffset,
+    InvalidPESignature,
+    TruncatedCoffHeader,
+    InvalidOptionalHeader,
+    UnsupportedOptionalHeader,
+    TruncatedSectionTable,
+    InvalidSection,
+    InvalidDataDirectory
+};
+
+/// Describes a PE parsing failure.
+struct PEParserError {
+    PEParserErrorCode code;
+    std::size_t offset{0};
+    std::string message;
+};
+
+/// Configures PE parsing limits.
+struct PEParserOptions {
+    std::size_t maximum_sections{96};
+
+    std::size_t maximum_data_directories{32};
+
+    bool require_pe_signature{true};
+
+    bool validate_section_ranges{true};
+};
+
+/// Parses Windows Portable Executable images.
 class PEParser {
 public:
     explicit PEParser(
         PEParserOptions options = {}
     ) noexcept;
 
-    /// Parses a PE image from memory.
+    /// Parses a binary image.
     [[nodiscard]]
-    std::expected<PEImage, PEError>
-    parse(std::span<const std::byte> data) const;
+    std::expected<PEImage, PEParserError>
+    parse(const BinaryImage& image) const;
 
-    /// Returns the active parser options.
+    /// Parses a raw binary buffer.
     [[nodiscard]]
-    const PEParserOptions& options() const noexcept;
+    std::expected<PEImage, PEParserError>
+    parse(std::span<const std::byte> data) const;
 
 private:
     PEParserOptions options_{};
 };
+
+/// Returns a readable PE subsystem name.
+[[nodiscard]]
+const char* to_string(PESubsystem subsystem) noexcept;
 
 } // namespace uncompile
