@@ -2,6 +2,8 @@ add_library(uncompile_core STATIC
     src/binary_reader.cpp
     src/binary_detector.cpp
     src/pe_parser.cpp
+    src/pe_exports.cpp
+    src/pe_imports.cpp
     src/elf_parser.cpp
     src/string_extractor.cpp
     src/symbol_extractor.cpp
