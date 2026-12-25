@@ -1,142 +1,210 @@
-"""Export binary analysis reports as JSON or human-readable text."""
+"""Export analysis reports to JSON and human-readable text."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import os
+import tempfile
+from datetime import date, datetime, time
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from uncompile.analysis.pipeline import BinaryAnalysisReport
 
+def _to_serializable(value: Any) -> Any:
+    """Convert common Python objects into JSON-compatible values."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
 
-class ReportExportError(ValueError):
-    """Raised when an analysis report cannot be exported."""
+    if isinstance(value, Path):
+        return str(value)
 
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
 
-def _report_dict(report: BinaryAnalysisReport) -> dict[str, Any]:
-    return report.model_dump(mode="json")
+    if isinstance(value, Enum):
+        return _to_serializable(value.value)
 
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return _to_serializable(dataclasses.asdict(value))
 
-def render_json(
-    report: BinaryAnalysisReport,
-    *,
-    indent: int = 2,
-) -> str:
-    """Serialize an analysis report as JSON."""
-    if indent < 0 or indent > 8:
-        raise ValueError("indent must be between 0 and 8")
+    if isinstance(value, dict):
+        return {
+            str(key): _to_serializable(item)
+            for key, item in value.items()
+        }
 
-    return json.dumps(
-        _report_dict(report),
-        indent=indent,
-        ensure_ascii=False,
-        sort_keys=True,
-    )
+    if isinstance(value, (list, tuple)):
+        return [_to_serializable(item) for item in value]
 
-
-def render_text(report: BinaryAnalysisReport) -> str:
-    """Render an analysis report as a readable text document."""
-    lines = [
-        "UNCOMPILE — BINARY ANALYSIS REPORT",
-        "=" * 42,
-        "",
-        f"Detected format: {report.binary_format}",
-        "",
-        "ANALYSIS STAGES",
-        "-" * 42,
-    ]
-
-    for stage in report.stages:
-        status = "SUCCESS" if stage.success else "FAILED"
-        lines.append(
-            f"{stage.stage}: {status} "
-            f"({stage.item_count} items)"
+    if isinstance(value, (set, frozenset)):
+        return sorted(
+            (_to_serializable(item) for item in value),
+            key=lambda item: str(item),
         )
 
-        if stage.error:
-            lines.append(f"  Error: {stage.error}")
+    model_dump = getattr(value, "model_dump", None)
+    if callable(model_dump):
+        return _to_serializable(model_dump())
 
-    lines.extend(
-        [
-            "",
-            "RESULT COUNTS",
-            "-" * 42,
-            f"Strings: {len(report.strings)}",
-            f"Symbols: {len(report.symbols)}",
-            f"Sections: {len(report.sections)}",
-        ]
-    )
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        return _to_serializable(to_dict())
 
-    if report.metadata:
-        lines.extend(
-            [
-                "",
-                "METADATA",
-                "-" * 42,
-            ]
-        )
+    if hasattr(value, "__dict__"):
+        return _to_serializable(vars(value))
 
-        for key, value in report.metadata.items():
-            if value is not None:
-                lines.append(f"{key}: {value}")
-
-    if report.warnings:
-        lines.extend(
-            [
-                "",
-                "WARNINGS",
-                "-" * 42,
-            ]
-        )
-
-        for warning in report.warnings:
-            lines.append(f"- {warning}")
-
-    return "\n".join(lines) + "\n"
+    return str(value)
 
 
-def save_report(
-    report: BinaryAnalysisReport,
-    destination: str | Path,
-    *,
-    format: str = "json",
-    overwrite: bool = False,
-) -> Path:
-    """Save a report to a destination file."""
+def _prepare_destination(destination: str | Path) -> Path:
+    """Validate a destination and create its parent directory."""
     path = Path(destination).expanduser()
-    normalized_format = format.lower()
 
-    if normalized_format not in {"json", "txt"}:
-        raise ReportExportError(
-            "Unsupported report format. Choose 'json' or 'txt'."
+    if path.exists() and path.is_dir():
+        raise IsADirectoryError(
+            f"Report destination is a directory: {path}"
         )
 
-    if path.exists() and not overwrite:
-        raise FileExistsError(
-            f"Report already exists: {path}"
-        )
+    parent = path.parent
+    parent.mkdir(parents=True, exist_ok=True)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    content = (
-        render_json(report)
-        if normalized_format == "json"
-        else render_text(report)
-    )
-
-    try:
-        path.write_text(content, encoding="utf-8")
-    except OSError as exc:
-        raise ReportExportError(
-            f"Could not write report: {exc}"
-        ) from exc
+    if path.exists() and not path.is_file():
+        raise OSError(f"Report destination is not a regular file: {path}")
 
     return path
 
 
-__all__ = [
-    "ReportExportError",
-    "render_json",
-    "render_text",
-    "save_report",
-]
+def _write_text_atomically(destination: Path, content: str) -> Path:
+    """Write report content through a temporary file."""
+    temporary_path: str | None = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = temporary_file.name
+            temporary_file.write(content)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+
+        os.replace(temporary_path, destination)
+        temporary_path = None
+        return destination
+
+    finally:
+        if temporary_path is not None:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
+
+
+def save_json_report(
+    report: Any,
+    destination: str | Path,
+) -> Path:
+    """Serialize an analysis report as UTF-8 JSON.
+
+    Args:
+        report: A dictionary, dataclass, or supported model object.
+        destination: Output JSON file path.
+
+    Returns:
+        The destination path.
+
+    Raises:
+        IsADirectoryError: If destination points to a directory.
+        OSError: If the report cannot be written.
+        TypeError: If the resulting value cannot be serialized.
+        ValueError: If JSON serialization encounters invalid data.
+    """
+    path = _prepare_destination(destination)
+    payload = _to_serializable(report)
+
+    content = json.dumps(
+        payload,
+        ensure_ascii=False,
+        indent=2,
+        sort_keys=True,
+        allow_nan=False,
+    )
+    _write_text_atomically(path, content + "\n")
+    return path
+
+
+def _format_text(value: Any, *, indent: int = 0) -> list[str]:
+    """Format nested report data as readable text."""
+    prefix = " " * indent
+    value = _to_serializable(value)
+
+    if isinstance(value, dict):
+        if not value:
+            return [f"{prefix}(none)"]
+
+        lines: list[str] = []
+        for key, item in value.items():
+            if isinstance(item, (dict, list)):
+                lines.append(f"{prefix}{key}:")
+                lines.extend(_format_text(item, indent=indent + 2))
+            else:
+                lines.append(f"{prefix}{key}: {item}")
+        return lines
+
+    if isinstance(value, list):
+        if not value:
+            return [f"{prefix}(none)"]
+
+        lines = []
+        for item in value:
+            if isinstance(item, (dict, list)):
+                lines.append(f"{prefix}-")
+                lines.extend(_format_text(item, indent=indent + 2))
+            else:
+                lines.append(f"{prefix}- {item}")
+        return lines
+
+    return [f"{prefix}{value}"]
+
+
+def save_text_report(
+    report: Any,
+    destination: str | Path,
+) -> Path:
+    """Write an analysis report as readable UTF-8 text.
+
+    Args:
+        report: A dictionary, dataclass, or supported model object.
+        destination: Output text file path.
+
+    Returns:
+        The destination path.
+    """
+    path = _prepare_destination(destination)
+    payload = _to_serializable(report)
+
+    if isinstance(payload, dict):
+        title = str(
+            payload.get("title")
+            or payload.get("name")
+            or "Analysis Report"
+        )
+    else:
+        title = "Analysis Report"
+
+    lines = [
+        title,
+        "=" * len(title),
+        "",
+        *_format_text(payload),
+    ]
+
+    _write_text_atomically(path, "\n".join(lines) + "\n")
+    return path
