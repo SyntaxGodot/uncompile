@@ -1,247 +1,252 @@
-"""Bounded ZIP archive inspection and safe resource extraction."""
+"""Secure extraction utilities for ZIP and TAR archives."""
 
 from __future__ import annotations
 
-import mimetypes
+import os
+import shutil
+import tarfile
 import zipfile
-from pathlib import Path, PurePosixPath, PureWindowsPath
-
-from uncompile.extraction import (
-    ExtractedResource,
-    ExtractionError,
-    ExtractionResult,
-    ResourceType,
-    validate_output_directory,
-)
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Iterable
 
 
-DEFAULT_MAX_ENTRIES = 20_000
-DEFAULT_MAX_ENTRY_SIZE = 256 * 1024 * 1024
-DEFAULT_MAX_TOTAL_SIZE = 1024 * 1024 * 1024
-DEFAULT_MAX_RATIO = 200.0
+class ArchiveError(Exception):
+    """Raised when an archive cannot be safely extracted."""
 
 
-def _resource_type(name: str) -> ResourceType:
-    suffix = Path(name).suffix.lower()
+@dataclass(frozen=True)
+class ExtractionLimits:
+    """Resource limits applied during archive extraction."""
 
-    if suffix in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg"}:
-        return ResourceType.IMAGE
-    if suffix in {".mp3", ".wav", ".ogg", ".flac", ".aac"}:
-        return ResourceType.AUDIO
-    if suffix in {".mp4", ".avi", ".mkv", ".webm"}:
-        return ResourceType.VIDEO
-    if suffix in {".txt", ".xml", ".json", ".csv", ".md", ".html"}:
-        return ResourceType.TEXT
-    if suffix in {".ini", ".cfg", ".conf", ".toml", ".yaml", ".yml"}:
-        return ResourceType.CONFIGURATION
-    if suffix in {".zip", ".jar", ".apk", ".pak"}:
-        return ResourceType.ARCHIVE
-    if suffix in {".exe", ".dll", ".so", ".elf", ".bin"}:
-        return ResourceType.EXECUTABLE
-    if suffix in {".onnx", ".pt", ".pth", ".safetensors"}:
-        return ResourceType.MODEL
-    if suffix in {".ttf", ".otf", ".woff", ".woff2"}:
-        return ResourceType.FONT
+    max_files: int = 100_000
+    max_total_size: int = 4 * 1024 * 1024 * 1024
+    max_file_size: int = 1024 * 1024 * 1024
 
-    return ResourceType.OTHER
+    def __post_init__(self) -> None:
+        if self.max_files < 1:
+            raise ValueError("max_files must be positive")
+        if self.max_total_size < 1:
+            raise ValueError("max_total_size must be positive")
+        if self.max_file_size < 1:
+            raise ValueError("max_file_size must be positive")
 
 
-def _safe_relative_path(name: str) -> Path:
-    """Reject absolute paths, traversal, and Windows drive paths."""
-    normalized = name.replace("\\", "/")
-    posix_path = PurePosixPath(normalized)
-    windows_path = PureWindowsPath(name)
+@dataclass(frozen=True)
+class ExtractionResult:
+    """Summary of an archive extraction operation."""
 
-    if (
-        not name
-        or "\x00" in name
-        or posix_path.is_absolute()
-        or windows_path.is_absolute()
-        or windows_path.drive
-        or any(part in {"..", ""} for part in normalized.split("/"))
-    ):
-        raise ExtractionError(f"Unsafe archive path: {name!r}")
-
-    if any(part == "." for part in posix_path.parts):
-        raise ExtractionError(f"Unsafe archive path: {name!r}")
-
-    return Path(*posix_path.parts)
+    destination: Path
+    extracted_files: int
+    extracted_bytes: int
 
 
-def inspect_zip(
-    source: bytes | bytearray | memoryview | str | Path,
-    *,
-    max_entries: int = DEFAULT_MAX_ENTRIES,
-    max_entry_size: int = DEFAULT_MAX_ENTRY_SIZE,
-    max_total_size: int = DEFAULT_MAX_TOTAL_SIZE,
-    max_compression_ratio: float = DEFAULT_MAX_RATIO,
-) -> ExtractionResult:
-    """Inspect a ZIP archive and extract bounded file contents into memory."""
-    if min(max_entries, max_entry_size, max_total_size) < 1:
-        raise ValueError("Archive limits must be positive")
+def _safe_target(root: Path, member_name: str) -> Path:
+    """Resolve an archive member beneath the extraction root."""
+    normalized = member_name.replace("\\", "/")
+    relative = PurePosixPath(normalized)
 
-    if max_compression_ratio < 1:
-        raise ValueError("max_compression_ratio must be at least 1")
+    if not normalized or relative.is_absolute():
+        raise ArchiveError(f"Unsafe archive path: {member_name!r}")
 
-    if isinstance(source, (str, Path)):
-        archive_path = Path(source).expanduser()
+    if any(part in ("", ".", "..") for part in relative.parts):
+        raise ArchiveError(f"Unsafe archive path: {member_name!r}")
 
-        if not archive_path.is_file():
-            raise FileNotFoundError(archive_path)
+    if relative.parts and ":" in relative.parts[0]:
+        raise ArchiveError(f"Drive-qualified archive path: {member_name!r}")
 
-        archive = zipfile.ZipFile(archive_path, "r")
-    elif isinstance(source, (bytes, bytearray, memoryview)):
-        import io
+    target = root.joinpath(*relative.parts)
 
-        archive = zipfile.ZipFile(io.BytesIO(bytes(source)), "r")
-    else:
-        raise TypeError("source must be bytes-like data or a filesystem path")
+    try:
+        target.resolve(strict=False).relative_to(root.resolve())
+    except ValueError as exc:
+        raise ArchiveError(
+            f"Archive member escapes destination: {member_name!r}"
+        ) from exc
 
-    resources: list[ExtractedResource] = []
-    warnings: list[str] = []
-    total_size = 0
+    return target
 
-    with archive:
-        entries = archive.infolist()
 
-        if len(entries) > max_entries:
-            raise ExtractionError("Archive contains too many entries")
+def _validate_limits(
+    file_count: int,
+    total_size: int,
+    member_size: int,
+    limits: ExtractionLimits,
+) -> None:
+    if member_size < 0:
+        raise ArchiveError("Archive contains a negative file size")
 
-        for entry in entries:
-            if entry.is_dir():
-                continue
+    if member_size > limits.max_file_size:
+        raise ArchiveError("Archive member exceeds the maximum file size")
 
-            try:
-                _safe_relative_path(entry.filename)
-            except ExtractionError as exc:
-                warnings.append(str(exc))
-                continue
+    if file_count + 1 > limits.max_files:
+        raise ArchiveError("Archive exceeds the maximum file count")
 
-            if entry.file_size > max_entry_size:
-                warnings.append(
-                    f"Skipped oversized entry: {entry.filename}"
-                )
-                continue
+    if member_size > limits.max_total_size - total_size:
+        raise ArchiveError("Archive exceeds the maximum total extraction size")
 
-            if entry.file_size > 0 and entry.compress_size == 0:
-                warnings.append(
-                    f"Skipped suspicious entry: {entry.filename}"
-                )
-                continue
 
-            ratio = (
-                entry.file_size / max(entry.compress_size, 1)
-            )
+def _copy_member(source: object, target: Path, expected_size: int) -> int:
+    """Copy one member while enforcing its declared size."""
+    target.parent.mkdir(parents=True, exist_ok=True)
 
-            if ratio > max_compression_ratio:
-                warnings.append(
-                    f"Skipped high-compression-ratio entry: {entry.filename}"
-                )
-                continue
-
-            if total_size + entry.file_size > max_total_size:
-                warnings.append(
-                    f"Total extraction size limit reached at: {entry.filename}"
-                )
+    written = 0
+    with target.open("xb") as output:
+        while True:
+            chunk = source.read(1024 * 1024)  # type: ignore[attr-defined]
+            if not chunk:
                 break
 
-            try:
-                with archive.open(entry, "r") as stream:
-                    chunks: list[bytes] = []
-                    actual_size = 0
+            written += len(chunk)
+            if written > expected_size:
+                raise ArchiveError("Extracted member exceeds its declared size")
 
-                    while True:
-                        chunk = stream.read(1024 * 1024)
+            output.write(chunk)
 
-                        if not chunk:
-                            break
+    if written != expected_size:
+        raise ArchiveError("Extracted member size does not match archive metadata")
 
-                        actual_size += len(chunk)
-
-                        if actual_size > max_entry_size:
-                            raise ExtractionError(
-                                f"Entry exceeded size limit: {entry.filename}"
-                            )
-
-                        if total_size + actual_size > max_total_size:
-                            raise ExtractionError(
-                                "Archive exceeded total extraction size limit"
-                            )
-
-                        chunks.append(chunk)
-
-                    content = b"".join(chunks)
-
-                total_size += len(content)
-
-                resources.append(
-                    ExtractedResource(
-                        name=Path(entry.filename).name,
-                        resource_type=_resource_type(entry.filename),
-                        data=content,
-                        media_type=mimetypes.guess_type(entry.filename)[0],
-                        original_path=entry.filename,
-                    )
-                )
-
-            except (zipfile.BadZipFile, RuntimeError, OSError, ExtractionError) as exc:
-                warnings.append(
-                    f"Could not extract {entry.filename}: {exc}"
-                )
-
-    return ExtractionResult(
-        source_format="zip",
-        resources=tuple(resources),
-        warnings=tuple(warnings),
-    )
+    return written
 
 
-def extract_zip_to_directory(
-    source: bytes | bytearray | memoryview | str | Path,
+def _extract_zip(
+    archive: zipfile.ZipFile,
+    destination: Path,
+    limits: ExtractionLimits,
+) -> ExtractionResult:
+    members = archive.infolist()
+    file_count = 0
+    total_size = 0
+
+    for member in members:
+        target = _safe_target(destination, member.filename)
+
+        if member.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+
+        unix_mode = member.external_attr >> 16
+        file_type = unix_mode & 0o170000
+
+        if file_type == 0o120000:
+            raise ArchiveError("ZIP symbolic links are not permitted")
+
+        _validate_limits(
+            file_count,
+            total_size,
+            member.file_size,
+            limits,
+        )
+
+        with archive.open(member, "r") as source:
+            written = _copy_member(source, target, member.file_size)
+
+        file_count += 1
+        total_size += written
+
+    return ExtractionResult(destination, file_count, total_size)
+
+
+def _extract_tar(
+    archive: tarfile.TarFile,
+    destination: Path,
+    limits: ExtractionLimits,
+) -> ExtractionResult:
+    file_count = 0
+    total_size = 0
+
+    for member in archive:
+        target = _safe_target(destination, member.name)
+
+        if member.isdir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+
+        if not member.isfile():
+            raise ArchiveError(
+                f"Unsupported TAR member type: {member.name!r}"
+            )
+
+        _validate_limits(
+            file_count,
+            total_size,
+            member.size,
+            limits,
+        )
+
+        source = archive.extractfile(member)
+        if source is None:
+            raise ArchiveError(
+                f"Unable to read TAR member: {member.name!r}"
+            )
+
+        with source:
+            written = _copy_member(source, target, member.size)
+
+        file_count += 1
+        total_size += written
+
+    return ExtractionResult(destination, file_count, total_size)
+
+
+def extract_archive(
+    archive_path: str | Path,
     destination: str | Path,
     *,
-    max_entries: int = DEFAULT_MAX_ENTRIES,
-    max_entry_size: int = DEFAULT_MAX_ENTRY_SIZE,
-    max_total_size: int = DEFAULT_MAX_TOTAL_SIZE,
-    max_compression_ratio: float = DEFAULT_MAX_RATIO,
+    limits: ExtractionLimits | None = None,
 ) -> ExtractionResult:
-    """Extract accepted ZIP resources without trusting archive paths."""
-    result = inspect_zip(
-        source,
-        max_entries=max_entries,
-        max_entry_size=max_entry_size,
-        max_total_size=max_total_size,
-        max_compression_ratio=max_compression_ratio,
-    )
+    """Extract a ZIP or TAR archive into a new destination directory.
 
-    root = validate_output_directory(destination).resolve()
+    Existing destinations are rejected to avoid overwriting user files.
+    Symbolic links, hard links, devices, and path traversal are rejected.
 
-    for resource in result.resources:
-        relative = _safe_relative_path(resource.original_path or resource.name)
-        target = (root / relative).resolve()
+    Args:
+        archive_path: Source archive.
+        destination: New extraction directory.
+        limits: Optional extraction resource limits.
 
-        if not target.is_relative_to(root):
-            raise ExtractionError(
-                f"Extraction path escapes destination: {relative}"
-            )
+    Returns:
+        Extraction statistics.
 
-        target.parent.mkdir(parents=True, exist_ok=True)
+    Raises:
+        ArchiveError: If the archive is invalid or unsafe.
+        FileNotFoundError: If the source archive does not exist.
+        FileExistsError: If the destination already exists.
+    """
+    source = Path(archive_path).expanduser()
+    target = Path(destination).expanduser()
+    active_limits = limits or ExtractionLimits()
 
-        # Recheck after directory creation to reduce symlink-related risk.
-        resolved_parent = target.parent.resolve()
+    if not source.is_file():
+        raise FileNotFoundError(source)
 
-        if not resolved_parent.is_relative_to(root):
-            raise ExtractionError(
-                f"Extraction path escapes destination: {relative}"
-            )
+    if target.exists():
+        raise FileExistsError(target)
 
-        with target.open("xb") as stream:
-            stream.write(resource.data)
+    target.parent.mkdir(parents=True, exist_ok=True)
 
-    return result
+    try:
+        target.mkdir()
+    except OSError as exc:
+        raise ArchiveError(
+            f"Cannot create extraction destination: {target}"
+        ) from exc
 
+    try:
+        if zipfile.is_zipfile(source):
+            with zipfile.ZipFile(source, "r") as archive:
+                result = _extract_zip(archive, target, active_limits)
+        elif tarfile.is_tarfile(source):
+            with tarfile.open(source, "r:*") as archive:
+                result = _extract_tar(archive, target, active_limits)
+        else:
+            raise ArchiveError(f"Unsupported archive format: {source}")
 
-__all__ = [
-    "inspect_zip",
-    "extract_zip_to_directory",
-]
+        return result
+
+    except (ArchiveError, FileExistsError):
+        shutil.rmtree(target, ignore_errors=True)
+        raise
+    except (zipfile.BadZipFile, tarfile.TarError, OSError) as exc:
+        shutil.rmtree(target, ignore_errors=True)
+        raise ArchiveError(f"Archive extraction failed: {exc}") from exc
