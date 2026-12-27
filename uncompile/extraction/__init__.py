@@ -19,6 +19,7 @@ class ResourceType(str, Enum):
     AUDIO = "audio"
     VIDEO = "video"
     TEXT = "text"
+    DOCUMENT = "document"
     CONFIGURATION = "configuration"
     ARCHIVE = "archive"
     EXECUTABLE = "executable"
