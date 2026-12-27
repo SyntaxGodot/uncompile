@@ -130,3 +130,6 @@ artifacts/
 # Generated documentation artifacts
 site/
 public/
+
+__pycache__/
+*.pyc
