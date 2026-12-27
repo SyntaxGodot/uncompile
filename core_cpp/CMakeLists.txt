@@ -73,6 +73,19 @@ if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
     target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
 
     add_test(NAME uncompile_core_tests COMMAND uncompile_core_tests)
+
+    add_executable(uncompile_pe_imports_tests
+        tests/pe_imports_tests.cpp
+    )
+
+    target_link_libraries(uncompile_pe_imports_tests
+        PRIVATE uncompile_core
+    )
+
+    add_test(
+        NAME uncompile_pe_imports_tests
+        COMMAND uncompile_pe_imports_tests
+    )
 endif()
 
 include(GNUInstallDirs)
