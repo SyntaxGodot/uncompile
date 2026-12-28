@@ -18,7 +18,7 @@ from uncompile.extraction.archive_batch_metrics_cli import (
 
 
 @pytest.fixture
-def snapshot():
+def snapshot_file(tmp_path):
     collector = ArchiveBatchMetricsCollector()
     collector.record(
         archive_path="sample.zip",
@@ -37,25 +37,22 @@ def snapshot():
         members_processed=2,
         error="Invalid archive",
     )
-    return collector.snapshot()
 
-
-@pytest.fixture
-def snapshot_file(snapshot, tmp_path):
     destination = tmp_path / "snapshot.json"
     destination.write_text(
-        json.dumps(snapshot.to_dict()),
+        json.dumps(collector.snapshot().to_dict()),
         encoding="utf-8",
     )
     return destination
 
 
-def test_load_snapshot_reconstructs_metrics(snapshot_file):
+def test_load_snapshot_uses_validated_deserializer(snapshot_file):
     loaded = load_archive_batch_metrics_snapshot(snapshot_file)
 
     assert loaded.total == 2
     assert loaded.succeeded == 1
     assert loaded.failed == 1
+    assert loaded.total_bytes_processed == 2560
 
 
 def test_load_rejects_missing_file(tmp_path):
@@ -71,15 +68,7 @@ def test_load_rejects_invalid_json(tmp_path):
         load_archive_batch_metrics_snapshot(source)
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        [],
-        None,
-        "not an object",
-        123,
-    ],
-)
+@pytest.mark.parametrize("payload", [[], None, "text", 123])
 def test_load_rejects_non_object_json(tmp_path, payload):
     source = tmp_path / "snapshot.json"
     source.write_text(json.dumps(payload), encoding="utf-8")
@@ -88,15 +77,24 @@ def test_load_rejects_non_object_json(tmp_path, payload):
         load_archive_batch_metrics_snapshot(source)
 
 
-def test_load_rejects_invalid_snapshot_structure(tmp_path):
+def test_load_rejects_invalid_archive_structure(tmp_path):
     source = tmp_path / "snapshot.json"
     source.write_text(
-        json.dumps({"unexpected": "structure"}),
+        json.dumps({"archives": [{"archive_path": "bad.zip"}]}),
         encoding="utf-8",
     )
 
     with pytest.raises(ArchiveBatchMetricsCLIError):
         load_archive_batch_metrics_snapshot(source)
+
+
+def test_load_rejects_inconsistent_aggregate_data(snapshot_file):
+    payload = json.loads(snapshot_file.read_text(encoding="utf-8"))
+    payload["total"] = 999
+    snapshot_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ArchiveBatchMetricsCLIError):
+        load_archive_batch_metrics_snapshot(snapshot_file)
 
 
 @pytest.mark.parametrize(
@@ -144,11 +142,7 @@ def test_export_writes_requested_format(
     assert destination.stat().st_size > 0
 
 
-def test_run_returns_zero_on_success(
-    snapshot_file,
-    tmp_path,
-    capsys,
-):
+def test_run_returns_zero_on_success(snapshot_file, tmp_path, capsys):
     destination = tmp_path / "report.md"
 
     result = run_archive_batch_metrics_export(
@@ -162,7 +156,11 @@ def test_run_returns_zero_on_success(
     assert "Metrics report written to:" in capsys.readouterr().out
 
 
-def test_run_returns_one_on_failure(snapshot_file, tmp_path):
+def test_run_returns_one_on_failure(
+    snapshot_file,
+    tmp_path,
+    capsys,
+):
     result = run_archive_batch_metrics_export(
         snapshot_file,
         tmp_path / "report.out",
@@ -170,6 +168,7 @@ def test_run_returns_one_on_failure(snapshot_file, tmp_path):
     )
 
     assert result == 1
+    assert "Error:" in capsys.readouterr().out
 
 
 def test_run_returns_one_for_missing_snapshot(tmp_path):
@@ -181,9 +180,7 @@ def test_run_returns_one_for_missing_snapshot(tmp_path):
     assert result == 1
 
 
-def test_export_preserves_existing_destination_on_invalid_source(
-    tmp_path,
-):
+def test_invalid_source_does_not_replace_existing_destination(tmp_path):
     source = tmp_path / "invalid.json"
     destination = tmp_path / "report.md"
 
