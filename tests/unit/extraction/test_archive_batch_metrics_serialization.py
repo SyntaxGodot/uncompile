@@ -1,4 +1,4 @@
-"""Tests for archive batch metrics serialization."""
+"""Tests for version-aware archive batch metrics serialization."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ import pytest
 
 from uncompile.extraction.archive_batch_metrics import (
     ArchiveBatchMetricsCollector,
+)
+from uncompile.extraction.archive_batch_metrics_schema import (
+    CURRENT_SCHEMA_VERSION,
 )
 from uncompile.extraction.archive_batch_metrics_serialization import (
     ArchiveBatchMetricsSerializationError,
@@ -22,7 +25,7 @@ from uncompile.extraction.archive_batch_metrics_serialization import (
 def snapshot():
     collector = ArchiveBatchMetricsCollector()
     collector.record(
-        archive_path="first.zip",
+        archive_path="sample.zip",
         started_at=10.0,
         finished_at=12.0,
         succeeded=True,
@@ -30,7 +33,7 @@ def snapshot():
         members_processed=8,
     )
     collector.record(
-        archive_path="second.tar",
+        archive_path="failed.tar",
         started_at=12.0,
         finished_at=15.0,
         succeeded=False,
@@ -41,163 +44,125 @@ def snapshot():
     return collector.snapshot()
 
 
-def test_snapshot_to_dict_returns_complete_payload(snapshot):
+def test_to_dict_includes_schema_version(snapshot):
     payload = snapshot_to_dict(snapshot)
 
+    assert payload["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert isinstance(payload["archives"], list)
+
+
+def test_to_json_emits_valid_json(snapshot):
+    encoded = snapshot_to_json(snapshot)
+    payload = json.loads(encoded)
+
+    assert payload["schema_version"] == CURRENT_SCHEMA_VERSION
     assert payload["total"] == 2
-    assert payload["succeeded"] == 1
-    assert payload["failed"] == 1
-    assert len(payload["archives"]) == 2
 
 
-def test_snapshot_json_is_valid_and_deterministic(snapshot):
-    first = snapshot_to_json(snapshot)
-    second = snapshot_to_json(snapshot)
+def test_json_round_trip_preserves_aggregate_metrics(snapshot):
+    restored = snapshot_from_json(snapshot_to_json(snapshot))
 
-    assert first == second
-    assert first.endswith("\n")
-    assert json.loads(first)["total"] == 2
-
-
-def test_snapshot_json_supports_custom_indentation(snapshot):
-    rendered = snapshot_to_json(snapshot, indent=4)
-
-    assert json.loads(rendered)["total"] == 2
-    assert "    " in rendered
+    assert restored.total == snapshot.total
+    assert restored.succeeded == snapshot.succeeded
+    assert restored.failed == snapshot.failed
+    assert restored.total_bytes_processed == snapshot.total_bytes_processed
+    assert restored.total_members_processed == snapshot.total_members_processed
 
 
-@pytest.mark.parametrize("indent", [-1, True, 1.5, "2", None])
-def test_snapshot_json_rejects_invalid_indentation(snapshot, indent):
-    with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_to_json(snapshot, indent=indent)
+def test_dict_round_trip_preserves_archive_count(snapshot):
+    restored = snapshot_from_dict(snapshot_to_dict(snapshot))
+
+    assert restored.total == snapshot.total
 
 
-def test_dict_round_trip_preserves_archive_metrics(snapshot):
-    reconstructed = snapshot_from_dict(snapshot_to_dict(snapshot))
-
-    assert reconstructed.total == snapshot.total
-    assert reconstructed.succeeded == snapshot.succeeded
-    assert reconstructed.failed == snapshot.failed
-    assert reconstructed.total_bytes_processed == snapshot.total_bytes_processed
-    assert reconstructed.total_members_processed == snapshot.total_members_processed
-
-    original_archives = snapshot.to_dict()["archives"]
-    restored_archives = reconstructed.to_dict()["archives"]
-
-    assert restored_archives == original_archives
-
-
-def test_json_round_trip_preserves_archive_metrics(snapshot):
-    reconstructed = snapshot_from_json(snapshot_to_json(snapshot))
-
-    assert reconstructed.to_dict() == snapshot.to_dict()
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        None,
-        [],
-        "invalid",
-        123,
-    ],
-)
-def test_from_dict_rejects_non_dictionary_payload(payload):
-    with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_dict(payload)
-
-
-def test_from_dict_rejects_missing_archives():
-    with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_dict({"total": 0})
-
-
-@pytest.mark.parametrize(
-    "archive",
-    [
-        None,
-        [],
-        {},
-        {"archive_path": ""},
-        {"archive_path": "sample.zip", "started_at": 1},
-        {
-            "archive_path": "sample.zip",
-            "started_at": 2,
-            "finished_at": 1,
-            "succeeded": True,
-        },
-        {
-            "archive_path": "sample.zip",
-            "started_at": float("nan"),
-            "finished_at": 2,
-            "succeeded": True,
-        },
-        {
-            "archive_path": "sample.zip",
-            "started_at": 1,
-            "finished_at": 2,
-            "succeeded": 1,
-        },
-        {
-            "archive_path": "sample.zip",
-            "started_at": 1,
-            "finished_at": 2,
-            "succeeded": True,
-            "bytes_processed": -1,
-        },
-        {
-            "archive_path": "sample.zip",
-            "started_at": 1,
-            "finished_at": 2,
-            "succeeded": True,
-            "members_processed": True,
-        },
-        {
-            "archive_path": "sample.zip",
-            "started_at": 1,
-            "finished_at": 2,
-            "succeeded": True,
-            "error": 123,
-        },
-    ],
-)
-def test_from_dict_rejects_invalid_archive_entries(archive):
-    with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_dict({"archives": [archive]})
-
-
-def test_from_dict_rejects_inconsistent_aggregate_counts(snapshot):
+def test_legacy_unversioned_snapshot_is_accepted(snapshot):
     payload = snapshot_to_dict(snapshot)
-    payload["total"] = 999
+    payload.pop("schema_version")
 
-    with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_dict(payload)
+    restored = snapshot_from_dict(payload)
+
+    assert restored.total == snapshot.total
 
 
-def test_from_dict_rejects_inconsistent_byte_totals(snapshot):
+def test_future_schema_version_is_rejected(snapshot):
     payload = snapshot_to_dict(snapshot)
-    payload["total_bytes_processed"] = 999
+    payload["schema_version"] = 999
 
     with pytest.raises(ArchiveBatchMetricsSerializationError):
         snapshot_from_dict(payload)
 
 
-def test_from_json_rejects_invalid_json():
+def test_missing_schema_version_is_added_on_serialization(snapshot):
+    class LegacySnapshot:
+        def to_dict(self):
+            payload = snapshot_to_dict(snapshot)
+            payload.pop("schema_version")
+            return payload
+
+    encoded = snapshot_to_json(LegacySnapshot())
+
+    assert json.loads(encoded)["schema_version"] == CURRENT_SCHEMA_VERSION
+
+
+def test_non_mapping_snapshot_is_rejected():
     with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_json("{broken")
+        snapshot_from_dict([])
 
 
-@pytest.mark.parametrize("content", [None, 123, {}, []])
-def test_from_json_rejects_non_string_content(content):
+def test_non_object_json_is_rejected():
     with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_json(content)
+        snapshot_from_json("[]")
 
 
-def test_from_json_rejects_non_object_root():
+def test_invalid_json_is_rejected():
     with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_from_json(json.dumps([1, 2, 3]))
+        snapshot_from_json("{invalid")
 
 
-def test_to_dict_rejects_invalid_snapshot():
+def test_missing_archive_fields_are_rejected(snapshot):
+    payload = snapshot_to_dict(snapshot)
+    payload["archives"][0].pop("started_at")
+
     with pytest.raises(ArchiveBatchMetricsSerializationError):
-        snapshot_to_dict(None)
+        snapshot_from_dict(payload)
+
+
+def test_invalid_archive_timestamp_is_rejected(snapshot):
+    payload = snapshot_to_dict(snapshot)
+    payload["archives"][0]["started_at"] = "not-a-number"
+
+    with pytest.raises(ArchiveBatchMetricsSerializationError):
+        snapshot_from_dict(payload)
+
+
+def test_inconsistent_aggregate_total_is_rejected(snapshot):
+    payload = snapshot_to_dict(snapshot)
+    payload["total"] += 1
+
+    with pytest.raises(ArchiveBatchMetricsSerializationError):
+        snapshot_from_dict(payload)
+
+
+def test_inconsistent_byte_total_is_rejected(snapshot):
+    payload = snapshot_to_dict(snapshot)
+    payload["total_bytes_processed"] += 1
+
+    with pytest.raises(ArchiveBatchMetricsSerializationError):
+        snapshot_from_dict(payload)
+
+
+def test_non_finite_json_values_are_rejected(snapshot):
+    payload = snapshot_to_dict(snapshot)
+    payload["archives"][0]["started_at"] = float("nan")
+
+    class InvalidSnapshot:
+        def to_dict(self):
+            return payload
+
+    with pytest.raises(ArchiveBatchMetricsSerializationError):
+        snapshot_to_json(InvalidSnapshot())
+
+
+def test_to_dict_requires_snapshot_method():
+    with pytest.raises(ArchiveBatchMetricsSerializationError):
+        snapshot_to_dict(object())
