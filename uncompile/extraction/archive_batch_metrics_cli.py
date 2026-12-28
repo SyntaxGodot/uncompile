@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
-from uncompile.extraction.archive_batch_metrics import (
-    ArchiveBatchMetricsSnapshot,
-)
 from uncompile.extraction.archive_batch_metrics_export import (
     ArchiveBatchMetricsExportError,
     save_archive_batch_metrics,
+)
+from uncompile.extraction.archive_batch_metrics_serialization import (
+    ArchiveBatchMetricsSerializationError,
+    snapshot_from_dict,
 )
 
 
@@ -24,13 +24,13 @@ SUPPORTED_FORMATS = ("json", "markdown", "csv", "csv-summary")
 
 def load_archive_batch_metrics_snapshot(
     source: str | Path,
-) -> ArchiveBatchMetricsSnapshot:
-    """Load a previously serialized metrics snapshot."""
+):
+    """Load and validate a previously serialized metrics snapshot."""
     source = Path(source)
 
     try:
         with source.open("r", encoding="utf-8") as stream:
-            payload: Any = json.load(stream)
+            payload = json.load(stream)
     except OSError as exc:
         raise ArchiveBatchMetricsCLIError(
             f"Could not read metrics snapshot {source}: {exc}"
@@ -46,8 +46,8 @@ def load_archive_batch_metrics_snapshot(
         )
 
     try:
-        return ArchiveBatchMetricsSnapshot.from_dict(payload)
-    except (TypeError, ValueError, KeyError, AttributeError) as exc:
+        return snapshot_from_dict(payload)
+    except ArchiveBatchMetricsSerializationError as exc:
         raise ArchiveBatchMetricsCLIError(
             f"Invalid metrics snapshot structure: {exc}"
         ) from exc
@@ -91,7 +91,8 @@ def run_archive_batch_metrics_export(
             destination,
             format,
         )
-    except ArchiveBatchMetricsCLIError:
+    except ArchiveBatchMetricsCLIError as exc:
+        print(f"Error: {exc}")
         return 1
 
     print(f"Metrics report written to: {result}")
