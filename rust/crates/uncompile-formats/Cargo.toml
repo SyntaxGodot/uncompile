@@ -1,0 +1,17 @@
+[package]
+name = "uncompile-formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Executable and archive format parsers for uncompile"
+
+[dependencies]
+uncompile-core = { path = "../uncompile-core" }
+thiserror.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
