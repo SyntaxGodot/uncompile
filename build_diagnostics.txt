@@ -1,0 +1,462 @@
+
+==========================================
+ENVIRONMENT
+==========================================
+MINGW64_NT-10.0-26300 ??? 3.4.10-87d57229.x86_64 2024-02-14 20:17 UTC x86_64 Msys
+PATH=/c/Users/nidha/Desktop/github repository/uncompile/.venv/Scripts:/c/Users/nidha/.local/bin:/c/Users/nidha/bin:/mingw64/bin:/usr/local/bin:/usr/bin:/bin:/mingw64/bin:/usr/bin:/c/Users/nidha/bin:/c/Users/nidha/.vscode/extensions/vadimcn.vscode-lldb-1.12.3/bin:/c/Users/nidha/AppData/Roaming/Code/User/globalStorage/pleiades.java-extension-pack-jdk/gradle/latest/bin:/c/Users/nidha/AppData/Roaming/Code/User/globalStorage/pleiades.java-extension-pack-jdk/maven/latest/bin:/c/Program Files/Java/jdk-21.0.1/bin:/c/Program Files/Common Files/Oracle/Java/javapath:/c/Windows/system32:/c/Windows:/c/Windows/System32/Wbem:/c/Windows/System32/WindowsPowerShell/v1.0:/c/Windows/System32/OpenSSH:/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/c/WINDOWS/system32:/c/WINDOWS:/c/WINDOWS/System32/Wbem:/c/WINDOWS/System32/WindowsPowerShell/v1.0:/c/WINDOWS/System32/OpenSSH:/c/Program Files/Java/jdk-21.0.1/bin:/c/Users/nidha/flutter_windows_3.16.9-stable/flutter/bin:/c/Users/nidha/dart-sdk/bin:/c/Users/nidha/.jdks/tools/bin:/c/Users/nidha/cmake-3.28.2/cmake-3.28.2/Tests/RunCMake/find_program/Prefix/bin:/c/Program Files/nodejs:/c/Users/nidha/AppData/Local/Pub/Cache/bin:/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/c/Program Files/dotnet:/cmd:/c/Users/nidha/Downloads/apache-maven-3.9.9-bin/apache-maven-3.9.9/bin:/c/Program Files/Redis:/c/Program Files/Docker/Docker/resources/bin:/c/Program Files/GitHub CLI:/c/Program Files/Go/bin:/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/c/Users/nidha/.cargo/bin:/c/Users/nidha/AppData/Local/Programs/OpenAI/Codex/bin:/c/Users/nidha/AppData/Local/Programs/Python/Python312/Scripts:/c/Users/nidha/AppData/Local/Programs/Python/Python312:/c/Users/nidha/AppData/Local/Microsoft/WindowsApps:/c/Users/nidha/AppData/Local/Programs/Microsoft VS Code/bin:/c/Program Files/Java/jdk-21.0.1/bin:/c/Users/nidha/gradle-8.4-all/gradle-8.4/bin:/c/Users/nidha/dart-sdk/bin:/c/Users/nidha/.dotnet/tools:/c/Users/nidha/commandlinetools-win-11076708_latest/cmdline-tools/bin:/c/Users/nidha/.jdks/tools/bin:/c/Users/nidha/AppData/Roaming/npm:/c/Users/nidha/AppData/Local/gitkraken/bin:/c/Users/nidha/AppData/Local/GitHubDesktop/bin:/c/msys64c++/ucrt64/bin:/c/Program Files/MongoDB/Server/4.2/bin:/c/Users/nidha/AppData/Local/Programs/MiKTeX/miktex/bin/x64:/c/Users/nidha/AppData/Local/spicetify:/c/Users/nidha/AppData/Local/Programs/Antigravity/bin:/c/Users/nidha/AppData/Local/Microsoft/WindowsApps:/c/Users/nidha/AppData/Local/Programs/Ollama:/c/Users/nidha/AppData/Local/Programs/Antigravity IDE/bin:/c/Users/nidha/AppData/Local/Unity/bin:/c/Users/nidha/.dotnet/tools:/c/Users/nidha/AppData/Local/Microsoft/WinGet/Packages/GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe:/c/Users/nidha/.dotnet/tools:/c/Users/nidha/go/bin:/c/Users/nidha/AppData/Local/Programs/Microsoft VS Code Insiders/bin:/c/Users/nidha/AppData/Local/Programs/Microsoft VS Code Insiders/bin/copilot-shim:/c/Users/nidha/.vscode/extensions/ms-python.debugpy-2026.6.0-win32-x64/bundled/scripts/noConfigScripts:/c/Users/nidha/AppData/Roaming/Code/User/globalStorage/github.copilot-chat/debugCommand:/c/Users/nidha/AppData/Local/Programs/Microsoft VS Code/bin/copilot-shim:/usr/bin/vendor_perl:/usr/bin/core_perl
+
+==========================================
+AVAILABLE COMPILERS
+==========================================
+g++: unavailable
+clang++: unavailable
+c++: unavailable
+cl: unavailable
+cmake: unavailable
+ninja: unavailable
+make: unavailable
+
+==========================================
+COMPILER INFORMATION
+==========================================
+
+==========================================
+ROOT CMAKE
+==========================================
+
+--- CMakeLists.txt ---
+cmake_minimum_required(VERSION 3.24)
+
+project(uncompile
+    VERSION 0.1.0
+    DESCRIPTION "Open-source AI-assisted binary reverse engineering framework"
+    LANGUAGES CXX
+)
+
+# --------------------------------------------------
+# Project configuration
+# --------------------------------------------------
+
+option(UNCOMPILE_BUILD_PYTHON
+    "Build Python bindings"
+    ON
+)
+
+option(UNCOMPILE_BUILD_TESTS
+    "Build native tests"
+    ON
+)
+
+option(UNCOMPILE_FETCH_DEPENDENCIES
+    "Fetch missing third-party dependencies"
+    ON
+)
+
+option(UNCOMPILE_ENABLE_WARNINGS
+    "Enable strict compiler warnings"
+    ON
+)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(GNUInstallDirs)
+include(CTest)
+
+# --------------------------------------------------
+# Compiler warnings
+# --------------------------------------------------
+
+if(UNCOMPILE_ENABLE_WARNINGS)
+    if(MSVC)
+        add_compile_options(/W4 /permissive-)
+    else()
+        add_compile_options(
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Wconversion
+            -Wsign-conversion
+            -Wshadow
+            -Wnon-virtual-dtor
+        )
+    endif()
+endif()
+
+# --------------------------------------------------
+# Python and pybind11
+# --------------------------------------------------
+
+if(UNCOMPILE_BUILD_PYTHON)
+    find_package(
+        Python3 3.11
+        COMPONENTS Interpreter Development.Module
+        REQUIRED
+    )
+
+    find_package(pybind11 CONFIG QUIET)
+
+    if(NOT pybind11_FOUND AND UNCOMPILE_FETCH_DEPENDENCIES)
+        include(FetchContent)
+
+        set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
+
+        FetchContent_Declare(
+            pybind11
+            GIT_REPOSITORY https://github.com/pybind/pybind11.git
+            GIT_TAG v2.13.6
+            GIT_SHALLOW TRUE
+        )
+
+        FetchContent_MakeAvailable(pybind11)
+    elseif(NOT pybind11_FOUND)
+        message(WARNING
+            "pybind11 was not found. Python bindings will be disabled."
+        )
+        set(UNCOMPILE_BUILD_PYTHON OFF)
+    endif()
+endif()
+
+# --------------------------------------------------
+# Native C++ core
+# --------------------------------------------------
+
+add_subdirectory(core_cpp)
+
+# --------------------------------------------------
+# Testing
+# --------------------------------------------------
+
+if(UNCOMPILE_BUILD_TESTS)
+    enable_testing()
+endif()
+
+# --------------------------------------------------
+# Build summary
+# --------------------------------------------------
+
+message(STATUS "----------------------------------------")
+message(STATUS "uncompile configuration")
+message(STATUS "Version: ${PROJECT_VERSION}")
+message(STATUS "C++ standard: ${CMAKE_CXX_STANDARD}")
+message(STATUS "Python bindings: ${UNCOMPILE_BUILD_PYTHON}")
+message(STATUS "Native tests: ${UNCOMPILE_BUILD_TESTS}")
+message(STATUS "Dependency fetching: ${UNCOMPILE_FETCH_DEPENDENCIES}")
+message(STATUS "----------------------------------------")
+
+==========================================
+CORE CMAKE
+==========================================
+
+--- core_cpp/CMakeLists.txt ---
+add_library(uncompile_core STATIC
+    src/binary_reader.cpp
+    src/binary_detector.cpp
+    src/pe_parser.cpp
+    src/pe_exports.cpp
+    src/pe_imports.cpp
+    src/elf_parser.cpp
+    src/string_extractor.cpp
+    src/symbol_extractor.cpp
+
+    # PE resource analysis pipeline
+    src/pe_resource_validator.cpp
+    src/pe_resource_report.cpp
+    src/pe_resource_json.cpp
+    src/pe_resource_statistics.cpp
+    src/pe_resource_filter.cpp
+    src/pe_resource_pipeline.cpp
+)
+
+target_compile_features(uncompile_core PUBLIC cxx_std_23)
+
+target_include_directories(uncompile_core
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+)
+
+set_target_properties(uncompile_core PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
+
+if(UNCOMPILE_ENABLE_WARNINGS)
+    if(MSVC)
+        target_compile_options(uncompile_core PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(uncompile_core PRIVATE
+            -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion
+        )
+    endif()
+endif()
+
+if(UNCOMPILE_BUILD_PYTHON AND pybind11_FOUND)
+    pybind11_add_module(uncompile_native MODULE
+        src/bindings.cpp
+        src/bindings_core.cpp
+        src/bindings_format.cpp
+        src/bindings_binary_reader.cpp
+        src/bindings_binary_detector.cpp
+        src/bindings_string_extractor.cpp
+        src/bindings_symbol_extractor.cpp
+    )
+
+    target_link_libraries(uncompile_native PRIVATE uncompile_core)
+
+    target_include_directories(uncompile_native PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    )
+
+    target_compile_features(uncompile_native PRIVATE cxx_std_23)
+
+    install(TARGETS uncompile_native
+        LIBRARY DESTINATION .
+        RUNTIME DESTINATION .
+    )
+endif()
+
+if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
+    add_executable(uncompile_core_tests
+        tests/core_tests.cpp
+    )
+
+    target_link_libraries(uncompile_core_tests PRIVATE uncompile_core)
+    target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
+
+    add_test(NAME uncompile_core_tests COMMAND uncompile_core_tests)
+
+    add_executable(uncompile_pe_imports_tests
+        tests/pe_imports_tests.cpp
+    )
+
+    target_link_libraries(uncompile_pe_imports_tests
+        PRIVATE uncompile_core
+    )
+
+    add_test(
+        NAME uncompile_pe_imports_tests
+        COMMAND uncompile_pe_imports_tests
+    )
+endif()
+
+include(GNUInstallDirs)
+
+install(TARGETS uncompile_core
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+)
+
+install(DIRECTORY include/
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+)
+
+# Native test suite.
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
+==========================================
+TEST CMAKE
+==========================================
+
+--- core_cpp/tests/CMakeLists.txt ---
+include(CTest)
+
+if(NOT BUILD_TESTING)
+    return()
+endif()
+
+find_package(GTest QUIET)
+
+if(NOT GTest_FOUND)
+    message(STATUS "GoogleTest unavailable; native tests are skipped.")
+    return()
+endif()
+
+function(uncompile_add_test target)
+    cmake_parse_arguments(
+        TEST
+        ""
+        ""
+        "SOURCES;LIBRARIES"
+        ${ARGN}
+    )
+
+    if(NOT TEST_SOURCES)
+        message(FATAL_ERROR "No test sources provided for ${target}")
+    endif()
+
+    add_executable(${target} ${TEST_SOURCES})
+
+    target_link_libraries(${target}
+        PRIVATE
+            GTest::gtest_main
+            ${TEST_LIBRARIES}
+    )
+
+    include(GoogleTest)
+    gtest_discover_tests(${target})
+endfunction()
+
+uncompile_add_test(uncompile_pe_resource_pipeline_tests
+    SOURCES
+        pe_resource_pipeline_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_rva_mapper_tests
+    SOURCES
+        pe_rva_mapper_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_json_tests
+    SOURCES
+        pe_resource_json_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_statistics_tests
+    SOURCES
+        pe_resource_statistics_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_filter_tests
+    SOURCES
+        pe_resource_filter_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_report_tests
+    SOURCES
+        pe_resource_report_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_validator_tests
+    SOURCES
+        pe_resource_validator_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_extractor_tests
+    SOURCES
+        pe_resource_extractor_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_reader_tests
+    SOURCES
+        pe_resource_reader_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+uncompile_add_test(uncompile_pe_resource_index_tests
+    SOURCES
+        pe_resource_index_tests.cpp
+    LIBRARIES
+        uncompile_core
+)
+
+==========================================
+GOOGLETEST CONFIGURATION
+==========================================
+CMakeLists.txt:74:        include(FetchContent)
+CMakeLists.txt:78:        FetchContent_Declare(
+CMakeLists.txt:85:        FetchContent_MakeAvailable(pybind11)
+core_cpp/CMakeLists.txt:67:if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
+core_cpp/CMakeLists.txt:102:if(BUILD_TESTING)
+core_cpp/CMakeLists.txt.step117.bak:57:if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
+core_cpp/CMakeLists.txt.step118.bak:65:if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
+core_cpp/CMakeLists.txt.step120.bak:65:if(UNCOMPILE_BUILD_TESTS AND BUILD_TESTING)
+core_cpp/CMakeLists.txt.step120.bak:89:if(BUILD_TESTING)
+core_cpp/CMakeLists.txt.step120.bak:90:    find_package(GTest QUIET)
+core_cpp/CMakeLists.txt.step120.bak:100:                GTest::gtest_main
+core_cpp/CMakeLists.txt.step120.bak:104:        gtest_discover_tests(uncompile_pe_resource_pipeline_tests)
+core_cpp/tests/CMakeLists.txt:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step127.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step127.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step127.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step127.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step129.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step129.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step129.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step129.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step131.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step131.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step131.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step131.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step133.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step133.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step133.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step133.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step135.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step135.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step135.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step135.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step137.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step137.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step137.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step137.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step139.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step139.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step139.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step139.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step141.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step141.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step141.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step141.bak:36:    gtest_discover_tests(${target})
+core_cpp/tests/CMakeLists.txt.step143.bak:3:if(NOT BUILD_TESTING)
+core_cpp/tests/CMakeLists.txt.step143.bak:7:find_package(GTest QUIET)
+core_cpp/tests/CMakeLists.txt.step143.bak:31:            GTest::gtest_main
+core_cpp/tests/CMakeLists.txt.step143.bak:36:    gtest_discover_tests(${target})
+
+==========================================
+C++ STANDARD CONFIGURATION
+==========================================
+CMakeLists.txt:33:set(CMAKE_CXX_STANDARD 23)
+CMakeLists.txt:34:set(CMAKE_CXX_STANDARD_REQUIRED ON)
+CMakeLists.txt:115:message(STATUS "C++ standard: ${CMAKE_CXX_STANDARD}")
+core_cpp/CMakeLists.txt:20:target_compile_features(uncompile_core PUBLIC cxx_std_23)
+core_cpp/CMakeLists.txt:59:    target_compile_features(uncompile_native PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt:73:    target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt.step117.bak:10:target_compile_features(uncompile_core PUBLIC cxx_std_23)
+core_cpp/CMakeLists.txt.step117.bak:49:    target_compile_features(uncompile_native PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt.step117.bak:63:    target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt.step118.bak:18:target_compile_features(uncompile_core PUBLIC cxx_std_23)
+core_cpp/CMakeLists.txt.step118.bak:57:    target_compile_features(uncompile_native PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt.step118.bak:71:    target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt.step120.bak:18:target_compile_features(uncompile_core PUBLIC cxx_std_23)
+core_cpp/CMakeLists.txt.step120.bak:57:    target_compile_features(uncompile_native PRIVATE cxx_std_23)
+core_cpp/CMakeLists.txt.step120.bak:71:    target_compile_features(uncompile_core_tests PRIVATE cxx_std_23)
+
+==========================================
+EXISTING BUILD CACHE
+==========================================
+
+==========================================
+GIT STATUS
+==========================================
+ M core_cpp/CMakeLists.txt
+ M core_cpp/src/pe_imports.cpp
+ M uncompile/extraction/__init__.py
+ M uncompile/extraction/__pycache__/__init__.cpython-312.pyc
+?? build_diagnostics.txt
+?? "tall -e .[dev]"
+
+==========================================
+DIAGNOSTICS COMPLETE
+==========================================
