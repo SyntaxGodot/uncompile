@@ -1,0 +1,24 @@
+[package]
+name = "uncompile-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Command-line interface for uncompile"
+
+[[bin]]
+name = "uncompile-rs"
+path = "src/main.rs"
+
+[dependencies]
+uncompile-core = { path = "../uncompile-core" }
+uncompile-formats = { path = "../uncompile-formats" }
+uncompile-analysis = { path = "../uncompile-analysis" }
+uncompile-security = { path = "../uncompile-security" }
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
